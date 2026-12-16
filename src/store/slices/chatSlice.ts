@@ -1,6 +1,6 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { logger } from "../../utils/logger";
-import { ChatMessage, AgentQueryRequest, Conversation, MessageFeedback } from "@/types";
+import { ChatMessage, Conversation, MessageFeedback } from "@/types";
 import { AgentQueryResponse } from "@/types/agent";
 import apiService from "@/services/api";
 import { VOICE_MESSAGE } from "@/constants";
@@ -204,9 +204,14 @@ export const sortMessagesChronologically = (messages: ChatMessage[]): ChatMessag
   });
 };
 
-/**
- * Merge server messages into the local list by message id; the server copy wins (#265).
- */
+/** Queued offline messages older than this are dropped instead of replayed (#290). */
+export const OFFLINE_QUEUE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function isQueuedMessageExpired(msg: { timestamp?: string }, now: number = Date.now()): boolean {
+  const queuedAt = Date.parse(msg?.timestamp ?? '');
+  return Number.isNaN(queuedAt) || now - queuedAt > OFFLINE_QUEUE_TTL_MS;
+}
+
 /** Storage key for the last live sync time (#289). */
 export const LAST_SYNCED_AT_KEY = "chat_last_synced_at";
 
@@ -229,6 +234,9 @@ function markLive(state: ChatState): void {
   }
 }
 
+/**
+ * Merge server messages into the local list by message id; the server copy wins (#265).
+ */
 export const mergeMessagesById = (existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] => {
   const byId = new Map<string, ChatMessage>();
   for (const message of existing) byId.set(message.id, message);
@@ -251,13 +259,17 @@ export const fetchChatHistory = createAsyncThunk(
   async (_: void, { rejectWithValue }) => {
     try {
       return await apiService.getChatHistory({ limit: HISTORY_PAGE_SIZE });
-    } catch (error: any) {
-      const status = error?.response?.status;
+    } catch (error) {
+      const apiError = error as {
+        response?: { status?: number; data?: { message?: string } };
+        message?: string;
+      };
+      const status = apiError?.response?.status;
       if (status === 404 || status === 501) {
         return { messages: [] as ChatMessage[], nextCursor: null, hasMore: false };
       }
       return rejectWithValue(
-        error?.response?.data?.message || error?.message || "Failed to load chat history",
+        apiError?.response?.data?.message || apiError?.message || "Failed to load chat history",
       );
     }
   },
@@ -274,9 +286,13 @@ export const loadOlderHistory = createAsyncThunk(
     try {
       const page = await apiService.getChatHistory({ before: cursor, limit: HISTORY_PAGE_SIZE });
       return { page, cursor };
-    } catch (error: any) {
+    } catch (error) {
+      const apiError = error as {
+        response?: { data?: { message?: string } };
+        message?: string;
+      };
       return rejectWithValue(
-        error?.response?.data?.message || error?.message || "Failed to load older messages",
+        apiError?.response?.data?.message || apiError?.message || "Failed to load older messages",
       );
     }
   },
@@ -483,10 +499,14 @@ export const sendMessage = createAsyncThunk(
       }
 
       // Extract server timestamp from response if available
-      const rawServerTimestamp = (response.result as any).serverTimestamp
-        || (response.result as any).timestamp
-        || (response as any).serverTimestamp
-        || (response as any).timestamp
+      const resultMeta = response.result as
+        | { serverTimestamp?: unknown; timestamp?: unknown }
+        | undefined;
+      const responseMeta = response as { serverTimestamp?: unknown; timestamp?: unknown };
+      const rawServerTimestamp = resultMeta?.serverTimestamp
+        || resultMeta?.timestamp
+        || responseMeta.serverTimestamp
+        || responseMeta.timestamp
         || Date.now();
 
       const serverTimestamp = typeof rawServerTimestamp === 'string' && isNaN(Number(rawServerTimestamp))
@@ -1116,6 +1136,8 @@ const chatSlice = createSlice({
       state,
       action: PayloadAction<{ id: string; query: string }>,
     ) => {
+      // The same queued message delivered twice (e.g. a repeated event) is kept once (#290)
+      if (state.messageQueue.some((msg) => msg.id === action.payload.id)) return;
       state.messageQueue.push({
         id: action.payload.id,
         query: action.payload.query,
@@ -1166,7 +1188,12 @@ const chatSlice = createSlice({
           try {
             const parsed = JSON.parse(savedQueue);
             if (Array.isArray(parsed)) {
-              state.messageQueue = parsed;
+              // Drop entries older than OFFLINE_QUEUE_TTL_MS so stale prompts are never replayed (#290)
+              const fresh = parsed.filter((msg) => !isQueuedMessageExpired(msg));
+              state.messageQueue = fresh;
+              if (fresh.length !== parsed.length) {
+                persistOfflineStorage("messageQueue", fresh, "queued message");
+              }
             } else {
               // Unexpected schema (e.g. object from a schema change) — clear only this key.
               logger.warn('[loadMessageQueue] Unexpected schema in localStorage key "messageQueue"; clearing key and recovering to empty queue.');
@@ -1358,6 +1385,7 @@ const chatSlice = createSlice({
         state.currentConversation = action.payload.conversation;
         if (action.payload.conversation?.id) {
           clearChatDraft(action.payload.conversation.id);
+        }
         // The final agent message replaces the streamed preview in the same update, so the
         // reply is never shown twice (#261)
         if (state.streamingResponse?.requestId === action.meta.requestId) {

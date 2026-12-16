@@ -158,6 +158,49 @@ describe('TrustlinesPanel Component', () => {
     });
   });
 
+  it('requires confirmation and names the exact asset and issuer before removal', async () => {
+    const store = createTestStore({
+      trustlines: [
+        {
+          assetCode: 'USDC',
+          assetIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+          balance: '0.0000000',
+          limit: '1000000',
+        },
+      ],
+    });
+
+    render(<Provider store={store}><TrustlinesPanel /></Provider>);
+    fireEvent.click(screen.getByText('Remove'));
+
+    expect(await screen.findByRole('dialog')).toHaveTextContent('USDC');
+    expect(screen.getByRole('dialog')).toHaveTextContent('GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN');
+    expect(screen.getByRole('button', { name: 'Remove trustline' })).toBeDefined();
+  });
+
+  it('hides an asset without removing it and allows it to be shown again', async () => {
+    window.localStorage.clear();
+    const store = createTestStore({
+      trustlines: [
+        {
+          assetCode: 'USDC',
+          assetIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+          balance: '250.75',
+          limit: '1000000',
+        },
+      ],
+    });
+
+    render(<Provider store={store}><TrustlinesPanel /></Provider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide USDC asset' }));
+
+    expect(await screen.findByText(/Hidden from wallet summaries; trustline retained/)).toBeDefined();
+    expect(window.localStorage.getItem('hidden-wallet-assets')).toContain('USDC:');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show USDC asset' }));
+    expect(screen.queryByText(/Hidden from wallet summaries; trustline retained/)).toBeNull();
+  });
+
   it('prevents submission with invalid issuer address', async () => {
     const store = createTestStore();
     render(
