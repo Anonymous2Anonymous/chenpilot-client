@@ -27,6 +27,7 @@ import { PasswordStrengthMeter } from "@/components/auth/(register)/passwordStre
 import { changePasswordSchema } from "@/utils/validation";
 import { NotificationPermissionStatus } from "@/components/settings/NotificationPermissionStatus";
 import { NotificationPreferencesSection } from "@/components/settings/NotificationPreferencesSection";
+import { Modal } from "@/components/ui/Modal";
 
 export default function SettingsPage() {
   const dispatch = useAppDispatch();
@@ -49,6 +50,7 @@ export default function SettingsPage() {
   const [isSecurityActionLoading, setIsSecurityActionLoading] = useState(false);
   const [deletionStatus, setDeletionStatus] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
   // Password prompt for server step-up challenges (REAUTH_REQUIRED) on sensitive calls (#255)
   const reauth = useReauthPrompt();
 
@@ -184,6 +186,7 @@ export default function SettingsPage() {
         );
 
         await dispatch(logout());
+        setIsDeleteAccountOpen(false);
       }
     } catch (error: unknown) {
       setDeletionStatus(describeSensitiveActionError(error) || "Account deletion failed.");
@@ -242,7 +245,7 @@ export default function SettingsPage() {
         setSaveStatus('error');
         setLocalError(result.payload as string || 'Failed to update profile');
       }
-    } catch (err) {
+    } catch {
       setSaveStatus('error');
       setLocalError('An unexpected error occurred');
     }
@@ -574,7 +577,10 @@ export default function SettingsPage() {
                     <DangerZone
                       email={user?.email || ""}
                       disabled={isDeleting}
-                      onDelete={handleDeleteAccount}
+                      onDelete={() => {
+                        setDeletionStatus(null);
+                        setIsDeleteAccountOpen(true);
+                      }}
                     />
 
                     {deletionStatus && (
@@ -703,16 +709,42 @@ export default function SettingsPage() {
       {/* Delete Account Confirmation Modal */}
       <Modal
         isOpen={isDeleteAccountOpen}
-        onClose={() => setIsDeleteAccountOpen(false)}
+        onClose={() => {
+          if (!isDeleting) setIsDeleteAccountOpen(false);
+        }}
         title="Delete Account"
-        confirmLabel="Delete Account"
-        cancelLabel="Cancel"
-        onConfirm={handleDeleteAccount}
-        danger
       >
-        <p className="text-sm text-gray-600 dark:text-gray-300">
-          This will permanently delete your account and all associated data. This action cannot be undone.
-        </p>
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600 dark:text-gray-300">
+            You are about to permanently delete the account for{" "}
+            <strong>{user?.email || "this user"}</strong> and all associated data.
+            This action cannot be undone.
+          </p>
+          {deletionStatus && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {deletionStatus}
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={isDeleting}
+              onClick={() => setIsDeleteAccountOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={isDeleting}
+              loading={isDeleting}
+              onClick={() => void handleDeleteAccount()}
+            >
+              Delete Account
+            </Button>
+          </div>
+        </div>
       </Modal>
     </ChatLayout>
   );

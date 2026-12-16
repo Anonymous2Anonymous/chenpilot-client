@@ -203,6 +203,46 @@ describe("SessionService", () => {
     });
   });
 
+  describe("resume revalidation", () => {
+    it("expires a session immediately when a backgrounded tab resumes after its deadline", () => {
+      const onExpiration = vi.fn();
+      const unsubscribe = sessionService.onExpiration(onExpiration);
+      const sessionTimeout = 60_000;
+      sessionService.startSession({ sessionTimeout, warningTime: 10_000 });
+      const expirationTime = Date.now() + sessionTimeout;
+      const cleanup = sessionService.setupResumeRevalidation();
+
+      vi.setSystemTime(expirationTime + 1);
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      expect(onExpiration).toHaveBeenCalledTimes(1);
+      expect(sessionService.isSessionActive()).toBe(false);
+
+      cleanup();
+      unsubscribe();
+    });
+
+    it("shows the warning on resume when the warning deadline passed in the background", () => {
+      const onWarning = vi.fn();
+      const onResume = vi.fn();
+      const unsubscribe = sessionService.onWarning(onWarning);
+      const sessionTimeout = 60_000;
+      const warningTime = 10_000;
+      sessionService.startSession({ sessionTimeout, warningTime });
+      const cleanup = sessionService.setupResumeRevalidation(onResume);
+
+      vi.setSystemTime(Date.now() + sessionTimeout - warningTime);
+      window.dispatchEvent(new Event("pageshow"));
+
+      expect(onWarning).toHaveBeenCalledTimes(1);
+      expect(sessionService.isWarningActive()).toBe(true);
+      expect(onResume).toHaveBeenCalledTimes(1);
+
+      cleanup();
+      unsubscribe();
+    });
+  });
+
   describe("callback registration", () => {
     it("onWarning registers and triggers callback", () => {
       const callback = vi.fn();

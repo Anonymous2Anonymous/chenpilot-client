@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useAppDispatch } from "@/store";
+import { useAppDispatch, useAppSelector } from "@/store";
 import { register as registerUser, REGISTER_FIELDS } from "@/store/slices/authSlice";
 import { applyAuthErrors } from "@/components/auth/applyAuthErrors";
 import { registerSchema } from "@/utils/validation";
@@ -41,13 +41,14 @@ export function RegisterForm() {
     setError,
     setValue,
     setFocus,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<RegisterFormData>({
     resolver: zodResolver(registerSchema),
   });
 
-  // Never leave a submitted password behind after leaving the page or a bfcache restore (#253)
-  useClearPasswordOnLeave(() => setValue("password", ""));
+  // Clear the abandoned registration draft without touching account preferences (#507)
+  useClearPasswordOnLeave(() => reset());
 
   const passwordValue = watch("password") ?? "";
 

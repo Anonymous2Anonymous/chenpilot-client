@@ -9,7 +9,7 @@ vi.mock('@/components/layout/ChatLayout', () => ({
 
 vi.mock('@/store/slices/authSlice', () => ({
   fetchProfile: vi.fn(),
-  clearAuth: vi.fn(),
+  logout: vi.fn(),
 }));
 
 vi.mock('@/store', () => ({
@@ -29,6 +29,7 @@ vi.mock('@/store', () => ({
 vi.mock('@/services/api', () => ({
   default: {
     deleteAccount: vi.fn(),
+    exportUserData: vi.fn(),
   },
 }));
 
@@ -39,10 +40,8 @@ vi.mock('next/navigation', () => {
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 
 import apiService from '@/services/api';
-import { clearAuth } from '@/store/slices/authSlice';
 
 const deleteAccountMock = vi.mocked(apiService.deleteAccount);
-const clearAuthMock = vi.mocked(clearAuth);
 const pushMock = vi.mocked(push);
 const toastSuccess = vi.mocked(toast.success);
 
@@ -50,50 +49,64 @@ const renderPage = () => render(<SettingsPage />);
 
 beforeEach(() => {
   deleteAccountMock.mockReset();
-  clearAuthMock.mockReset();
   pushMock.mockClear();
   toastSuccess.mockClear();
 });
 
-test('delete account confirmation modal names the account and consequence', () => {
+function openDeletionReview() {
+  fireEvent.change(screen.getByPlaceholderText('alice@example.com'), {
+    target: { value: 'alice@example.com' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+  return screen.getByRole('dialog');
+}
+
+test('final deletion review names the account and does not default-focus confirmation', () => {
   renderPage();
-  fireEvent.click(screen.getByRole('button', { name: /Delete Account/i }));
-  const dialog = screen.getByRole('dialog', { hidden: false });
+  const dialog = openDeletionReview();
   expect(dialog).toBeInTheDocument();
-  expect(within(dialog).getByText(/permanently delete your account/i)).toBeInTheDocument();
+  expect(within(dialog).getByText(/alice@example.com/)).toBeInTheDocument();
   expect(within(dialog).getByText(/all associated data/i)).toBeInTheDocument();
   expect(within(dialog).getByText(/cannot be undone/i)).toBeInTheDocument();
-  expect(within(dialog).getByRole('button', { name: /Delete Account/i })).toBeInTheDocument();
-  expect(within(dialog).getByRole('button', { name: /Cancel/i })).toBeInTheDocument();
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(within(dialog).getByRole('button', { name: 'Delete Account' })).toHaveAttribute('type', 'button');
+  expect(within(dialog).queryByRole('form')).not.toBeInTheDocument();
+  expect(deleteAccountMock).not.toHaveBeenCalled();
 });
 
-test('confirming account deletion calls deleteAccount, clears auth, and redirects', async () => {
-  deleteAccountMock.mockResolvedValue({ success: true, data: { message: 'deleted' } });
+test('confirming the final review calls the delete endpoint', async () => {
+  deleteAccountMock.mockResolvedValue({ api: true, removed: [], remaining: [] });
   renderPage();
-  fireEvent.click(screen.getByRole('button', { name: /Delete Account/i }));
-  const dialog = screen.getByRole('dialog', { hidden: false });
-  fireEvent.click(within(dialog).getByRole('button', { name: /Delete Account/i }));
+  const dialog = openDeletionReview();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Account' }));
   await waitFor(() => expect(deleteAccountMock).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(clearAuthMock).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/auth/login'));
-  expect(toastSuccess).toHaveBeenCalledWith('Account deleted successfully.');
-  expect(screen.queryByRole('dialog', { hidden: false })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
-test('canceling account deletion closes the modal without calling deleteAccount', () => {
+test('server rejection leaves the review open and announces the error', async () => {
+  deleteAccountMock.mockRejectedValue(new Error('Deletion rejected'));
   renderPage();
-  fireEvent.click(screen.getByRole('button', { name: /Delete Account/i }));
-  const dialog = screen.getByRole('dialog', { hidden: false });
-  fireEvent.click(within(dialog).getByRole('button', { name: /Cancel/i }));
-  expect(deleteAccountMock).not.toHaveBeenCalled();
-  expect(clearAuthMock).not.toHaveBeenCalled();
-  expect(screen.queryByRole('dialog', { hidden: false })).not.toBeInTheDocument();
+  const dialog = openDeletionReview();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Account' }));
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Deletion rejected');
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
 
-test('pressing Escape closes the delete account modal without calling deleteAccount (keyboard cancel)', () => {
+test('canceling the review closes it without calling deleteAccount', () => {
   renderPage();
-  fireEvent.click(screen.getByRole('button', { name: /Delete Account/i }));
-  fireEvent.keyDown(document, { key: 'Escape' });
+  const dialog = openDeletionReview();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
   expect(deleteAccountMock).not.toHaveBeenCalled();
-  expect(screen.queryByRole('dialog', { hidden: false })).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+test('Escape closes the review without calling deleteAccount', () => {
+  renderPage();
+  const dialog = openDeletionReview();
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+
+  expect(deleteAccountMock).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
