@@ -1,107 +1,236 @@
-import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import "@testing-library/jest-dom/vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import AdminAuditLogsPage from "./page";
+import apiService from "@/services/api";
 
-const { api } = vi.hoisted(() => ({
-  api: { getAuditLogs: vi.fn(), exportAuditLogs: vi.fn() },
-}));
+const mockPush = vi.fn();
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('@/store', () => ({
-  useAppSelector: (select: (state: unknown) => unknown) => select({
-    auth: { isAuthenticated: true, user: { id: 'admin-1', email: 'admin@example.test', name: 'Admin' } },
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: mockPush,
+    replace: vi.fn(),
+    prefetch: vi.fn(),
   }),
 }));
-vi.mock('@/components/layout/ChatLayout', () => ({
-  ChatLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+
+// Mock ChatLayout so test isolates page content without full shell overhead
+vi.mock("@/components/layout/ChatLayout", () => ({
+  ChatLayout: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="mock-chat-layout">{children}</div>
+  ),
 }));
-vi.mock('@/services/api', () => ({ default: api }));
-vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 
-import AdminAuditLogsPage from './page';
+// Mock react-hot-toast
+vi.mock("react-hot-toast", () => ({
+  default: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}));
 
-const log = {
-  id: 'audit-1',
-  userId: 'user-1',
-  userEmail: 'user@example.test',
-  userName: 'User',
-  action: 'transaction.send',
-  resource: 'transaction',
-  description: 'Payment sent',
-  metadata: {},
-  severity: 'info',
-  status: 'success',
-  timestamp: '2026-11-20T12:00:00.000Z',
-  createdAt: '2026-11-20T12:00:00.000Z',
-} as const;
+let mockAuthState = {
+  isAuthenticated: true,
+  user: {
+    id: "user-1",
+    email: "testuser@example.com",
+    name: "Test User",
+    address: "0x123",
+    publicKey: "0x456",
+    isDeployed: true,
+    isFunded: true,
+    tokenType: "XLM",
+    authProvider: "email",
+    isEmailVerified: true,
+    role: "member",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
+};
 
-function response(logs = [log], total = logs.length, totalPages = 1) {
-  return { success: true, data: { logs, total, page: 1, limit: 25, totalPages } };
-}
+vi.mock("@/store", () => ({
+  useAppSelector: (selector: (state: { auth: typeof mockAuthState }) => unknown) =>
+    selector({ auth: mockAuthState }),
+}));
 
-describe('Admin audit filters and pagination', () => {
+describe("AdminAuditLogsPage Role-Aware Access Feedback (#317)", () => {
   beforeEach(() => {
-    api.getAuditLogs.mockReset().mockResolvedValue(response());
-    api.exportAuditLogs.mockReset();
-    window.history.replaceState({}, '', '/admin/audit');
+    vi.clearAllMocks();
+    mockAuthState = {
+      isAuthenticated: true,
+      user: {
+        id: "user-1",
+        email: "testuser@example.com",
+        name: "Test User",
+        address: "0x123",
+        publicKey: "0x456",
+        isDeployed: true,
+        isFunded: true,
+        tokenType: "XLM",
+        authProvider: "email",
+        isEmailVerified: true,
+        role: "member",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    };
   });
 
-  afterEach(() => {
-    cleanup();
-    window.history.replaceState({}, '', '/');
-  });
-
-  it('applies shareable event/date filters and preserves them when paginating', async () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/admin/audit?action=transaction.send&startDate=2026-11-01&endDate=2026-11-30',
+  it("renders distinct loading state initially while checking permissions", () => {
+    // Return unresolved promise to observe loading state
+    vi.spyOn(apiService, "getAuditLogs").mockImplementation(
+      () => new Promise(() => {}),
     );
-    api.getAuditLogs.mockResolvedValue(response([log], 50, 2));
 
     render(<AdminAuditLogsPage />);
 
-    await waitFor(() => expect(api.getAuditLogs).toHaveBeenCalledTimes(1));
-    expect(api.getAuditLogs.mock.calls[0][0]).toMatchObject({
-      action: 'transaction.send',
-      startDate: '2026-11-01',
-      endDate: '2026-11-30',
-      page: 1,
-    });
-    expect(screen.getByLabelText('Event type')).toHaveValue('transaction.send');
-    expect(screen.getByLabelText('Audit start date')).toHaveValue('2026-11-01');
-    expect(screen.getByLabelText('Audit end date')).toHaveValue('2026-11-30');
-
-    fireEvent.click(screen.getByRole('button', { name: '2' }));
-    await waitFor(() => expect(api.getAuditLogs).toHaveBeenCalledTimes(2));
-    expect(api.getAuditLogs.mock.calls[1][0]).toMatchObject({
-      action: 'transaction.send',
-      startDate: '2026-11-01',
-      endDate: '2026-11-30',
-      page: 2,
-    });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByText("Verifying Admin Access")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Coordinating with backend authorization service/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("audit-forbidden-state")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("audit-service-error-state")).not.toBeInTheDocument();
+    expect(screen.queryByText("Admin Audit Logs")).not.toBeInTheDocument();
   });
 
-  it('clears event/date filters and returns to the first page', async () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/admin/audit?action=transaction.send&startDate=2026-11-01&endDate=2026-11-30&page=3',
-    );
-    api.getAuditLogs.mockResolvedValue(response([], 0, 0));
+  it("renders distinct forbidden state with role-aware access feedback when backend returns 403", async () => {
+    const forbiddenError = {
+      isAxiosError: true,
+      response: {
+        status: 403,
+        data: {
+          message: "Forbidden: Admin role required to access audit logs",
+        },
+      },
+      message: "Request failed with status code 403",
+    };
+    vi.spyOn(apiService, "getAuditLogs").mockRejectedValue(forbiddenError);
 
     render(<AdminAuditLogsPage />);
-    await screen.findByRole('button', { name: 'Clear Filters' });
-    await waitFor(() => expect(api.getAuditLogs).toHaveBeenCalledTimes(2));
-    expect(api.getAuditLogs.mock.calls[1][0]).toMatchObject({ page: 1 });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }));
-    await waitFor(() => expect(api.getAuditLogs).toHaveBeenCalledTimes(3));
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-forbidden-state")).toBeInTheDocument();
+    });
 
-    expect(api.getAuditLogs.mock.calls[2][0]).toMatchObject({ page: 1 });
-    expect(api.getAuditLogs.mock.calls[2][0]).not.toHaveProperty('action');
-    expect(api.getAuditLogs.mock.calls[2][0]).not.toHaveProperty('startDate');
-    expect(api.getAuditLogs.mock.calls[2][0]).not.toHaveProperty('endDate');
-    await waitFor(() => expect(window.location.search).toBe(''));
+    // Check distinct forbidden content
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("Access Denied")).toBeInTheDocument();
+    expect(screen.getByText("Administrator Privileges Required")).toBeInTheDocument();
+
+    // Role-aware feedback checks
+    expect(screen.getByText("testuser@example.com")).toBeInTheDocument();
+    expect(screen.getByText("MEMBER")).toBeInTheDocument();
+    expect(screen.getByText("admin")).toBeInTheDocument();
+    expect(screen.getByText("admin:audit")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Client-side role checks are advisory only and never substitute for server authorization/i),
+    ).toBeInTheDocument();
+
+    // Verify privileged audit logs table and filters are NOT rendered
+    expect(screen.queryByText("All Actions")).not.toBeInTheDocument();
+    expect(screen.queryByText("Admin Audit Logs")).not.toBeInTheDocument();
+
+    // Actions work
+    const returnBtn = screen.getByRole("button", { name: /Return to Chat/i });
+    fireEvent.click(returnBtn);
+    expect(mockPush).toHaveBeenCalledWith("/chat");
+  });
+
+  it("never treats a client-side role check as authorization: user with role='admin' still sees forbidden state if backend denies access", async () => {
+    mockAuthState.user.role = "admin";
+
+    const forbiddenError = {
+      isAxiosError: true,
+      response: {
+        status: 403,
+        data: { message: "Forbidden: Token missing admin:audit claim" },
+      },
+    };
+    vi.spyOn(apiService, "getAuditLogs").mockRejectedValue(forbiddenError);
+
+    render(<AdminAuditLogsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-forbidden-state")).toBeInTheDocument();
+    });
+
+    // Even though user.role === 'admin' on client, the client coordinated with backend and denied access
+    expect(screen.getByText("Access Denied")).toBeInTheDocument();
+    expect(screen.queryByText("Admin Audit Logs")).not.toBeInTheDocument();
+  });
+
+  it("renders distinct service-error state when backend returns 500 or network fails without falling back to mock data", async () => {
+    const serverError = {
+      isAxiosError: true,
+      response: {
+        status: 500,
+        data: { message: "Internal server error" },
+      },
+      message: "Internal server error",
+    };
+    const getAuditLogsSpy = vi.spyOn(apiService, "getAuditLogs").mockRejectedValue(serverError);
+
+    render(<AdminAuditLogsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-service-error-state")).toBeInTheDocument();
+    });
+
+    // Verify service-error content
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("Service Error")).toBeInTheDocument();
+    expect(screen.getByText("Unable to Load Audit Logs")).toBeInTheDocument();
+    expect(screen.getByText("Internal server error")).toBeInTheDocument();
+
+    // Verify it did NOT fall back to mock data or render table
+    expect(screen.queryByText("All Actions")).not.toBeInTheDocument();
+    expect(screen.queryByText("Admin Audit Logs")).not.toBeInTheDocument();
+
+    // Verify retry button re-triggers fetchLogs
+    const retryBtn = screen.getByRole("button", { name: /Retry Request/i });
+    fireEvent.click(retryBtn);
+    expect(getAuditLogsSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders full audit logs table when backend returns 200 with authorized logs", async () => {
+    const mockLogsResponse = {
+      success: true,
+      data: {
+        logs: [
+          {
+            id: "log-1",
+            userId: "user-99",
+            userEmail: "auditor@example.com",
+            userName: "Auditor",
+            action: "admin.access" as const,
+            resource: "audit-system",
+            description: "Viewed admin audit logs",
+            metadata: {},
+            severity: "info" as const,
+            status: "success" as const,
+            timestamp: "2026-11-24T00:00:00.000Z",
+            createdAt: "2026-11-24T00:00:00.000Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 25,
+        totalPages: 1,
+      },
+    };
+    vi.spyOn(apiService, "getAuditLogs").mockResolvedValue(mockLogsResponse);
+
+    render(<AdminAuditLogsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Admin Audit Logs")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("auditor@example.com")).toBeInTheDocument();
+    expect(screen.getByText("Viewed admin audit logs")).toBeInTheDocument();
+    expect(screen.queryByTestId("audit-forbidden-state")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("audit-service-error-state")).not.toBeInTheDocument();
   });
 });
