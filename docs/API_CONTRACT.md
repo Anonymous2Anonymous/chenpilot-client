@@ -365,6 +365,8 @@ The client validates successful login, registration, and Google-auth response bo
 
 **Expired sessions.** When API authentication expires and refresh fails, the client clears user-scoped browser state and protected Redux data, then routes to `/auth/login?reason=session-expired&returnTo=<encoded-path>`. The login page accepts only same-origin internal return paths and resumes there after successful authentication; unsafe or authentication-page destinations fall back to `/chat`.
 
+**Background-tab resume.** On `visibilitychange` to visible and `pageshow`, the client reconciles its absolute session deadline and proactively refreshes the session for authenticated users, so a throttled timer or earlier server expiry cannot leave stale auth active. Protected API requests remain server-authoritative: a `401` follows the existing single-refresh flow above. This adds no backend endpoint or response requirement. Registration name, email, and password values are form-local and are cleared when the user leaves or restores the registration page; unrelated preference storage is untouched.
+
 ### Re-authentication For Sensitive Actions (#255)
 
 **Proposed; backend support not yet confirmed.** See [ADR-0006](adr/0006-idle-session-reauthentication.md).

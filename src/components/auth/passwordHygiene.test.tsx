@@ -8,7 +8,10 @@ vi.mock('@/store', () => ({
   useAppDispatch: () => dispatch,
   useAppSelector: (select: (state: unknown) => unknown) => select({ auth: { isLoading: false } }),
 }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock('next/link', () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 vi.mock('@/components/auth/GoogleSignIn', () => ({ GoogleSignInButton: () => null }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
@@ -125,6 +128,40 @@ describe('LoginForm password retention (#253)', () => {
 describe('RegisterForm password retention (#253)', () => {
   beforeEach(() => {
     dispatch.mockReset();
+  });
+
+  it('clears the abandoned registration draft without clearing preferences', () => {
+    localStorage.setItem('ui-theme', 'light');
+    render(<RegisterForm />);
+
+    fireEvent.change(screen.getByPlaceholderText('John Doe'), {
+      target: { value: 'Ada Lovelace' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('your@email.com'), {
+      target: { value: 'ada@example.test' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Create a strong password'), {
+      target: { value: PASSWORD },
+    });
+
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect((screen.getByPlaceholderText('John Doe') as HTMLInputElement).value).toBe('');
+    expect((screen.getByPlaceholderText('your@email.com') as HTMLInputElement).value).toBe('');
+    expect((screen.getByPlaceholderText('Create a strong password') as HTMLInputElement).value).toBe('');
+    expect(localStorage.getItem('ui-theme')).toBe('light');
+    localStorage.removeItem('ui-theme');
+  });
+
+  it('uses password-manager autocomplete tokens for registration fields', () => {
+    render(<RegisterForm />);
+
+    expect(screen.getByPlaceholderText('John Doe')).toHaveAttribute('autocomplete', 'name');
+    expect(screen.getByPlaceholderText('your@email.com')).toHaveAttribute('autocomplete', 'email');
+    expect(screen.getByPlaceholderText('Create a strong password')).toHaveAttribute(
+      'autocomplete',
+      'new-password',
+    );
   });
 
   it('clears the password and keeps name and email after a terminal error', async () => {
