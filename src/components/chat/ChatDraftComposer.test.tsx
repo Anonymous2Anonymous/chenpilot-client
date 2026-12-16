@@ -78,4 +78,17 @@ describe("ChatDraftComposer", () => {
     expect(getChatDraft("conv-b")).toBe("");
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
   });
+
+  it('shows attachment review when the composer receives an upload handler', () => {
+    render(
+      <ChatDraftComposer
+        conversationId="conv-files"
+        value=""
+        onChange={() => {}}
+        onAttachmentsConfirmed={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Add files' })).toBeInTheDocument();
+  });
 });

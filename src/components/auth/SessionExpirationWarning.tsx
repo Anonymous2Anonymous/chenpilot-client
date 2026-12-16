@@ -4,8 +4,10 @@ import React, { useState, useEffect } from 'react';
 import { Clock, AlertTriangle } from 'lucide-react';
 import { sessionService } from '@/services/sessionService';
 import { useAppDispatch } from '@/store';
-import { logout } from '@/store/slices/authSlice';
+import { clearAuth } from '@/store/slices/authSlice';
 import { useRouter } from 'next/navigation';
+import { buildLoginUrl, getCurrentPath } from '@/utils/authRedirect';
+import { getSafeApplicationPath } from '@/utils/safeDestination';
 
 export function SessionExpirationWarning() {
   const [isVisible, setIsVisible] = useState(false);
@@ -22,8 +24,12 @@ export function SessionExpirationWarning() {
     // Handle expiration
     const unsubscribeExpiration = sessionService.onExpiration(() => {
       setIsVisible(false);
+      dispatch(clearAuth());
+      router.replace(buildLoginUrl(getCurrentPath(), 'session-expired'));
       dispatch(logout());
-      router.push('/auth/login');
+      const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      const next = getSafeApplicationPath(destination, '/chat');
+      router.push(`/auth/login?next=${encodeURIComponent(next)}`);
     });
 
     // Handle extension
@@ -61,8 +67,12 @@ export function SessionExpirationWarning() {
   };
 
   const handleLogout = () => {
+    dispatch(clearAuth());
+    router.replace(buildLoginUrl(getCurrentPath()));
     dispatch(logout());
-    router.push('/auth/login');
+    const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const next = getSafeApplicationPath(destination, '/chat');
+    router.push(`/auth/login?next=${encodeURIComponent(next)}`);
   };
 
   const formatTime = (ms: number): string => {

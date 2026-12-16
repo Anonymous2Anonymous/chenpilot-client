@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from "axios";
+import { getSafeApplicationPath } from "@/utils/safeDestination";
 import {
   correlationIdForError,
   extractCorrelationId,
@@ -48,6 +49,7 @@ import { parseAgentEnvelope, protocolErrorResult } from "./agentEnvelope";
 import { tokenRefreshService } from "./tokenRefreshService";
 import type { MissedEventsPage } from "./socketManager";
 import { clearUserScopedStorage } from "./storageInventory";
+import { buildLoginUrl, getCurrentPath } from "@/utils/authRedirect";
 import {
   isRetryableError,
   computeBackoffMs,
@@ -64,6 +66,7 @@ import {
 } from "@/utils/paymentOutcome";
 import {
   apiResponseSchema,
+  autoFundingStatsResponseSchema,
   balanceResponseSchema,
   contactDeleteResponseSchema,
   contactResponseEnvelopeSchema,
@@ -442,11 +445,18 @@ export class ApiService {
           error.response?.status !== 401 ||
           originalRequest._retry
         ) {
-          if (error.response?.status === 401) {
+          const isCredentialSubmission = /\/auth\/(login|register|google-auth|reauthenticate)(?:\?|$)/.test(
+            originalRequest.url ?? "",
+          );
+          if (error.response?.status === 401 && !isCredentialSubmission) {
             this.clearToken();
+            _store?.dispatch({ type: "auth/clearAuth" });
 
             if (typeof window !== "undefined") {
-              window.location.href = "/auth/login";
+              window.location.href = buildLoginUrl(getCurrentPath(), "session-expired");
+              const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+              const next = getSafeApplicationPath(destination, "/chat");
+              window.location.href = `/auth/login?next=${encodeURIComponent(next)}`;
             }
           }
 
@@ -483,7 +493,10 @@ export class ApiService {
           }
 
           if (typeof window !== "undefined") {
-            window.location.href = "/auth/login";
+            window.location.href = buildLoginUrl(getCurrentPath(), "session-expired");
+            const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+            const next = getSafeApplicationPath(destination, "/chat");
+            window.location.href = `/auth/login?next=${encodeURIComponent(next)}`;
           }
 
           return Promise.reject(refreshError);
@@ -1022,15 +1035,15 @@ export class ApiService {
       averageAmount: string;
     }>
   > {
-    const response = await this.api.get<
-      ApiResponse<{
-        totalFunded: number;
-        totalAccounts: number;
-        averageAmount: string;
-      }>
-    >("/auth/funding/auto-funding-stats");
+    const response = await this.api.get<unknown>(
+      "/auth/funding/auto-funding-stats",
+    );
 
-    return response.data;
+    return parseBackendResponse(
+      "GET /auth/funding/auto-funding-stats",
+      autoFundingStatsResponseSchema,
+      response.data,
+    );
   }
 
   async getFundedAccountBalance(): Promise<

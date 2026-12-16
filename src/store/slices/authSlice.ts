@@ -200,10 +200,7 @@ const authSlice = createSlice({
       state.error = null;
       state.sessionExpirationTime = null;
       state.isSessionWarningActive = false;
-      // Clear session from localStorage
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("session_expiration");
-      }
+      clearUserScopedStorage();
     },
     setSessionExpirationTime: (state, action: PayloadAction<number | null>) => {
       state.sessionExpirationTime = action.payload;
@@ -354,6 +351,10 @@ const authSlice = createSlice({
         state.isLoading = false;
         state.user = action.payload;
         state.error = null;
+        // Save updated user data to localStorage
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('user_data', JSON.stringify(action.payload));
+        }
       })
       .addCase(updateProfile.rejected, (state, action) => {
         state.isLoading = false;

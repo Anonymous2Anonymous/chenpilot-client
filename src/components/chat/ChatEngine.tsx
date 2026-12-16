@@ -15,6 +15,7 @@ import { useOfflineQueue } from "@/hooks/useOfflineQueue";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { AgentToolsMenu } from "@/components/chat/AgentToolsMenu";
+import { ChatDraftComposer } from "@/components/chat/ChatDraftComposer";
 import AgentMessage from "@/components/chat/AgentMessage";
 import UserMessage from "@/components/chat/UserMessage";
 import { OfflineIndicator } from "@/components/chat/OfflineIndicator";
@@ -32,6 +33,8 @@ export default function ChatEngine() {
     isLoading: isChatLoading,
     isTyping,
     isOnline,
+    pendingMessages,
+    streamingResponse,
     currentConversation,
   } = useAppSelector((state) => state.chat);
 
@@ -129,29 +132,20 @@ export default function ChatEngine() {
 
   const renderInput = (isSticky = false) => (
     <div className={`w-full ${isSticky ? "max-w-4xl mx-auto px-4 py-6" : "max-w-3xl mb-8"}`}>
-      <div className="relative bg-[#1A1A2E] rounded-2xl p-6 border border-gray-800/50 shadow-xl">
+      <div className="relative rounded-2xl border border-gray-800/50 bg-[#1A1A2E] p-6 shadow-xl">
         <ChatDraftComposer
           inputRef={inputRef}
           conversationId={currentConversation?.id ?? null}
           value={inputValue}
           onChange={setInputValue}
-          onEnter={() => {
-            void handleSendMessage();
-          }}
-          placeholder={isVoiceRecording ? "Listening..." : "Ask ChenPilot..."}
+          onEnter={() => void handleSendMessage()}
           disabled={isVoiceRecording}
+          placeholder={isVoiceRecording ? "Listening..." : "Ask ChenPilot..."}
         />
 
         {isVoiceRecording && (
-          <div className="absolute right-6 top-6 flex items-center space-x-2 text-red-400">
-            <div className="flex space-x-1">
-              <div className="w-1 h-4 bg-red-400 rounded-full animate-pulse" />
-              <div className="w-1 h-4 bg-red-400 rounded-full animate-pulse" style={{ animationDelay: "0.1s" }} />
-              <div className="w-1 h-4 bg-red-400 rounded-full animate-pulse" style={{ animationDelay: "0.2s" }} />
-            </div>
-            <span className="text-xs font-mono">
-              {elapsedSeconds}s / {maxDurationSeconds}s
-            </span>
+          <div className="absolute right-6 top-6 flex items-center gap-2 text-red-400">
+            <span className="text-xs font-mono">{elapsedSeconds}s</span>
           </div>
         )}
 
@@ -167,11 +161,7 @@ export default function ChatEngine() {
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (inputValue.trim()) {
-                    void handleSendMessage();
-                  }
-                }}
+                onClick={() => inputValue.trim() && void handleSendMessage()}
                 className="rounded bg-purple-600 px-3 py-1.5 text-white hover:bg-purple-500"
               >
                 Send
@@ -197,12 +187,23 @@ export default function ChatEngine() {
               </span>
             )}
           </div>
-
           <button
             type="button"
-            onClick={handleMicClick}
+            aria-label={isVoiceRecording ? "Stop recording" : inputValue.trim() ? "Send message" : "Start voice recording"}
+            onClick={() => {
+              if (inputValue.trim()) {
+                void handleSendMessage();
+                return;
+              }
+              if (isVoiceSupported) {
+                if (isVoiceRecording) stopRecording();
+                else void startRecording();
+              } else {
+                toast.error("Voice recording is not supported in this browser.");
+              }
+            }}
             disabled={isChatLoading || isTyping}
-            className={`p-3 rounded-lg transition-colors ${
+            className={`rounded-lg p-3 transition-colors ${
               isVoiceRecording
                 ? "bg-red-500/20 text-red-400 hover:bg-red-500/30"
                 : inputValue.trim()
