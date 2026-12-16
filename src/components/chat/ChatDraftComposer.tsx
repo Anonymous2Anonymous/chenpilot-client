@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { getChatDraft, setChatDraft } from "@/utils/format";
+import { ChatAttachmentReview } from './ChatAttachmentReview';
 
 const DRAFT_WRITE_DELAY_MS = 300;
 
@@ -13,6 +14,7 @@ interface ChatDraftComposerProps {
   disabled?: boolean;
   placeholder?: string;
   inputRef?: React.Ref<HTMLInputElement>;
+  onAttachmentsConfirmed?: (files: File[]) => Promise<void> | void;
 }
 
 export function ChatDraftComposer({
@@ -23,6 +25,7 @@ export function ChatDraftComposer({
   disabled = false,
   placeholder = "Ask ChenPilot...",
   inputRef,
+  onAttachmentsConfirmed,
 }: ChatDraftComposerProps) {
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -57,6 +60,9 @@ export function ChatDraftComposer({
 
   return (
     <>
+      {onAttachmentsConfirmed ? (
+        <ChatAttachmentReview onConfirm={onAttachmentsConfirmed} />
+      ) : null}
       {showRestoredHint && value ? (
         <p className="mb-2 text-xs text-gray-500" role="status">
           Restored draft

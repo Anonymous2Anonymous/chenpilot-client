@@ -17,6 +17,7 @@ import { SessionManagementProvider } from "./SessionManagementProvider";
 import { PresenceProvider } from "./PresenceProvider";
 import { SessionExpirationWarning } from "@/components/auth/SessionExpirationWarning";
 import { listenForAuthStorageChanges } from "@/services/authTabSync";
+import { OfflineQueueList } from "@/components/chat/OfflineQueueList";
 
 interface ProvidersProps {
   children: React.ReactNode;
@@ -66,6 +67,7 @@ export function Providers({ children }: ProvidersProps) {
                 autoConnect={true}
               >
                 {children}
+                <OfflineQueueList />
                 <SessionExpirationWarning />
                 <TransactionToastListener />
                 <ToastOverflowManager />

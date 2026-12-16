@@ -7,6 +7,7 @@ import { useAppDispatch } from '@/store';
 import { clearAuth } from '@/store/slices/authSlice';
 import { useRouter } from 'next/navigation';
 import { buildLoginUrl, getCurrentPath } from '@/utils/authRedirect';
+import { getSafeApplicationPath } from '@/utils/safeDestination';
 
 export function SessionExpirationWarning() {
   const [isVisible, setIsVisible] = useState(false);
@@ -25,6 +26,10 @@ export function SessionExpirationWarning() {
       setIsVisible(false);
       dispatch(clearAuth());
       router.replace(buildLoginUrl(getCurrentPath(), 'session-expired'));
+      dispatch(logout());
+      const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      const next = getSafeApplicationPath(destination, '/chat');
+      router.push(`/auth/login?next=${encodeURIComponent(next)}`);
     });
 
     // Handle extension
@@ -64,6 +69,10 @@ export function SessionExpirationWarning() {
   const handleLogout = () => {
     dispatch(clearAuth());
     router.replace(buildLoginUrl(getCurrentPath()));
+    dispatch(logout());
+    const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const next = getSafeApplicationPath(destination, '/chat');
+    router.push(`/auth/login?next=${encodeURIComponent(next)}`);
   };
 
   const formatTime = (ms: number): string => {
