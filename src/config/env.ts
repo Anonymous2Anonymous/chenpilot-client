@@ -1,4 +1,5 @@
 // Environment configuration for ChenPilot client
+import { CLIENT_VERSION } from './version';
 
 /**
  * Every NEXT_PUBLIC_* value is included in browser bundles and must be
@@ -167,7 +168,7 @@ export const env = {
 
   // Application Configuration
   APP_NAME: process.env.NEXT_PUBLIC_APP_NAME || 'ChenPilot',
-  APP_VERSION: process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0',
+  APP_VERSION: CLIENT_VERSION,
   STELLAR_NETWORK: process.env.NEXT_PUBLIC_STELLAR_NETWORK || '',
 
   // Environment
@@ -270,6 +271,25 @@ if (typeof window === 'undefined') {
   validateEnv();
   validateApiBaseUrl();
   validatePublicUrlEnvironment();
+}
+
+/**
+ * Returns the Horizon proxy base URL.
+ *
+ * `window.location.origin` is only available in the browser, so it cannot be
+ * read at module-initialisation time (the `env` object is frozen once the
+ * module is imported). This function defers the read to the call site so it
+ * always reflects the real origin in the browser and safely falls back to the
+ * relative path `/horizon` during server-side rendering or in restricted
+ * environments (e.g. WebViews that expose no `window`).
+ *
+ * @returns Absolute Horizon proxy URL in the browser; relative path on the server.
+ */
+export function getHorizonProxyUrl(): string {
+  if (typeof window !== 'undefined') {
+    return `${window.location.origin}/horizon`;
+  }
+  return '/horizon';
 }
 
 /**

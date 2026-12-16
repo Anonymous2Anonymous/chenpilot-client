@@ -60,8 +60,8 @@ export function ReauthDialog({ challenge, onSubmit, onCancel }: ReauthDialogProp
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const value = password;
-    // Never keep the password in component state after it is handed off
-    setPassword("");
+    // Keep the value across a failed reauth attempt so the user can correct it.
+    // It is cleared only when the dialog is cancelled or unmounted.
     if (value) onSubmit(value);
   };
 

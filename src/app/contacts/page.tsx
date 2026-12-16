@@ -45,6 +45,8 @@ export default function ContactsPage() {
     address: '',
     tokenType: 'XLM',
   });
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deleteConfirmContact, setDeleteConfirmContact] = useState<Contact | null>(null);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -310,7 +312,7 @@ export default function ContactsPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredContacts.map((contact) => (
-              <Card key={contact.id}>
+              <Card key={contact.id} className="min-w-0">
                 <div className="flex items-start justify-between mb-4">
                   <div>
                     <h3 className="text-lg font-semibold text-white">
@@ -331,6 +333,7 @@ export default function ContactsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label="Delete contact"
                       onClick={() => handleDeleteContact(contact)}
                       className="text-red-600 hover:text-red-700"
                     >
@@ -347,7 +350,9 @@ export default function ContactsPage() {
                     <div className="flex items-center gap-2">
                       <code
                         dir="ltr"
-                        className="bidi-ltr-isolate text-sm bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded flex-1 text-start"
+                        title={contact.address}
+                        aria-label={`Full address: ${contact.address}`}
+                        className="bidi-ltr-isolate min-w-0 flex-1 break-all text-sm bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded text-start"
                       >
                         <LtrText>{formatAddress(contact.address)}</LtrText>
                       </code>
@@ -355,6 +360,7 @@ export default function ContactsPage() {
                         type="button"
                         variant="ghost"
                         size="sm"
+                        aria-label={`Copy full address for ${contact.name}`}
                         onClick={() => copyToClipboard(contact.address, 'Address')}
                       >
                         <Copy className="h-4 w-4" />
@@ -424,7 +430,7 @@ export default function ContactsPage() {
             </select>
           </div>
           
-          <div className="flex justify-end space-x-3 pt-4">
+          <div className="flex flex-wrap justify-end gap-3 pt-4">
             <Button
               type="button"
               variant="secondary"
@@ -479,7 +485,7 @@ export default function ContactsPage() {
             </select>
           </div>
           
-          <div className="flex justify-end space-x-3 pt-4">
+          <div className="flex flex-wrap justify-end gap-3 pt-4">
             <Button
               type="button"
               variant="secondary"
@@ -492,6 +498,24 @@ export default function ContactsPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Contact Confirmation Modal */}
+      <Modal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false);
+          setDeleteConfirmContact(null);
+        }}
+        title="Delete Contact"
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        onConfirm={handleConfirmDeleteContact}
+        danger
+      >
+        <p className="text-sm text-gray-600 dark:text-gray-300">
+          This will permanently remove <strong>{deleteConfirmContact?.name}</strong> from your contacts. This action cannot be undone.
+        </p>
       </Modal>
       </div>
     </ChatLayout>

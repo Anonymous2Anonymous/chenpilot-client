@@ -5,10 +5,13 @@ import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/store';
 import { ClientOnlyChatLayout } from '@/components/layout/ClientOnlyChatLayout';
 import ChatEngine from '@/components/chat/ChatEngine';
+import { IncomingMessageAnnouncer } from '@/components/chat/IncomingMessageAnnouncer';
+import type { ChatMessage } from '@/types';
 
 function ChatPageContent() {
   const router = useRouter();
   const { isAuthenticated } = useAppSelector((state) => state.auth);
+  const messages = useAppSelector((state) => state.chat.messages) as ChatMessage[];
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -28,6 +31,7 @@ function ChatPageContent() {
 
   return (
     <ClientOnlyChatLayout>
+      <IncomingMessageAnnouncer messages={messages} />
       <ChatEngine />
     </ClientOnlyChatLayout>
   );

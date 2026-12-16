@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from "axios";
+import { getSafeApplicationPath } from "@/utils/safeDestination";
 import {
   correlationIdForError,
   extractCorrelationId,
@@ -6,7 +7,6 @@ import {
   logger,
   setCorrelationIdHeader,
 } from "../utils/logger";
-import { env } from '@/config/env';
 import {
   RegisterRequest,
   LoginRequest,
@@ -58,13 +58,14 @@ import {
 } from "@/utils/retryUtils";
 import { horizonFetch } from "@/utils/horizonFetch";
 import { buildPaymentIdempotencyKey } from "@/utils/paymentIdempotency";
-import {
 import type { NotificationPreferences } from "@/types/notificationPreferences";
+import {
   PaymentOutcomeUnknownError,
   isPaymentOutcomeUnknown,
 } from "@/utils/paymentOutcome";
 import {
   apiResponseSchema,
+  autoFundingStatsResponseSchema,
   balanceResponseSchema,
   contactDeleteResponseSchema,
   contactResponseEnvelopeSchema,
@@ -365,7 +366,9 @@ export class ApiService {
             this.clearToken();
 
             if (typeof window !== "undefined") {
-              window.location.href = "/auth/login";
+              const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+              const next = getSafeApplicationPath(destination, "/chat");
+              window.location.href = `/auth/login?next=${encodeURIComponent(next)}`;
             }
           }
 
@@ -402,7 +405,9 @@ export class ApiService {
           }
 
           if (typeof window !== "undefined") {
-            window.location.href = "/auth/login";
+            const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+            const next = getSafeApplicationPath(destination, "/chat");
+            window.location.href = `/auth/login?next=${encodeURIComponent(next)}`;
           }
 
           return Promise.reject(refreshError);
@@ -907,15 +912,15 @@ export class ApiService {
       averageAmount: string;
     }>
   > {
-    const response = await this.api.get<
-      ApiResponse<{
-        totalFunded: number;
-        totalAccounts: number;
-        averageAmount: string;
-      }>
-    >("/auth/funding/auto-funding-stats");
+    const response = await this.api.get<unknown>(
+      "/auth/funding/auto-funding-stats",
+    );
 
-    return response.data;
+    return parseBackendResponse(
+      "GET /auth/funding/auto-funding-stats",
+      autoFundingStatsResponseSchema,
+      response.data,
+    );
   }
 
   async getFundedAccountBalance(): Promise<

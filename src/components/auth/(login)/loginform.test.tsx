@@ -23,6 +23,7 @@ vi.mock('@/store', () => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
+  useSearchParams: () => new URLSearchParams(''),
 }));
 
 vi.mock('react-hot-toast', () => ({

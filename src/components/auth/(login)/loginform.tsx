@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignIn";
 import { Eye, EyeOff, ArrowRight } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { getSafeApplicationPath } from "@/utils/safeDestination";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import { isTerminalAuthError, useClearPasswordOnLeave } from "@/components/auth/passwordHygiene";
@@ -24,11 +25,12 @@ interface LoginFormData {
 
 export default function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
-  const { isLoading } = useAppSelector((state) => state.auth);
+  const { isLoading, error } = useAppSelector((state) => state.auth);
   const [showPassword, setShowPassword] = useState(false);
   // Translated workflow strings (#292)
-  const { t, tv } = useT();
+  const { t, tv, language } = useT();
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
 
   const {
@@ -51,14 +53,14 @@ export default function LoginForm() {
       await dispatch(login(toAuthPayload(data))).unwrap();
       toast.success(t("auth.loginSuccess"), SILENT_TOAST);
       setAnnouncement({ text: "Signed in.", tone: "polite" });
-      router.push("/chat");
+      router.push(getSafeApplicationPath(searchParams.get("next"), "/chat"));
     } catch (error: unknown) {
       // Privacy-safe (account-enumeration resistance): every login failure shows the same
       // generic message and no server field errors, so the response can't reveal whether an
       // account exists (#258). The email is kept. Terminal failures (wrong credentials,
       // validation) clear and refocus the password; transient ones (network, 5xx) keep it so
       // the user can just resubmit (#253).
-      const message = authService.normalizeLoginError(error);
+      const message = tv(authService.normalizeLoginError(error, language));
       toast.error(message, SILENT_TOAST);
       setAnnouncement({ text: message, tone: "assertive" });
       if (isTerminalAuthError(error)) {
@@ -169,6 +171,10 @@ export default function LoginForm() {
             {t("auth.forgotPassword")}
           </Link>
         </div>
+
+        {error && (
+          <p className="mt-2 text-xs text-red-400 font-light">{error}</p>
+        )}
 
         <Button
           type="submit"
