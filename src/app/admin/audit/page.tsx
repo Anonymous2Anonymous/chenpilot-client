@@ -46,6 +46,12 @@ import {
   Copy,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import {
+  DEFAULT_AUDIT_URL_STATE,
+  parseAuditUrlState,
+  serializeAuditUrlState,
+  type AuditUrlState,
+} from './auditUrlState';
 
 // ─── Severity Badge ───────────────────────────────────────────────────────────
 
@@ -266,15 +272,36 @@ export default function AdminAuditLogsPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Pagination state
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(25);
+  const [urlState, setUrlState] = useState<AuditUrlState>(() =>
+    typeof window === 'undefined'
+      ? DEFAULT_AUDIT_URL_STATE
+      : parseAuditUrlState(window.location.search),
+  );
+  const {
+    page,
+    limit,
+    action: filterAction,
+    severity: filterSeverity,
+    status: filterStatus,
+    search: shareableSearch,
+    startDate,
+    endDate,
+  } = urlState;
+  const setPage = (next: number | ((current: number) => number)) =>
+    setUrlState((current) => ({
+      ...current,
+      page: typeof next === 'function' ? next(current.page) : next,
+    }));
+  const setLimit = (next: number) => setUrlState((current) => ({ ...current, limit: next }));
+  const setFilterAction = (next: AuditAction | '') => setUrlState((current) => ({ ...current, action: next }));
+  const setFilterSeverity = (next: AuditSeverity | '') => setUrlState((current) => ({ ...current, severity: next }));
+  const setFilterStatus = (next: 'success' | 'failure' | 'pending' | '') => setUrlState((current) => ({ ...current, status: next }));
+  const setStartDate = (next: string) => setUrlState((current) => ({ ...current, startDate: next }));
+  const setEndDate = (next: string) => setUrlState((current) => ({ ...current, endDate: next }));
 
   // Search & filter state
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [filterAction, setFilterAction] = useState<AuditAction | ''>('');
-  const [filterSeverity, setFilterSeverity] = useState<AuditSeverity | ''>('');
-  const [filterStatus, setFilterStatus] = useState<'success' | 'failure' | 'pending' | ''>('');
+  const [search, setSearch] = useState(shareableSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(shareableSearch);
 
   // Sort state
   const [sortBy, setSortBy] = useState<'timestamp' | 'action' | 'userEmail' | 'severity'>('timestamp');
@@ -285,12 +312,19 @@ export default function AdminAuditLogsPage() {
 
   // Debounce search input
   useEffect(() => {
+    if (search === debouncedSearch) return;
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
       setPage(1);
+      setUrlState((current) => ({ ...current, search }));
     }, 400);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, debouncedSearch]);
+
+  useEffect(() => {
+    setSearch(shareableSearch);
+    setDebouncedSearch(shareableSearch);
+  }, [shareableSearch]);
 
   // Redirect if not authenticated
   useEffect(() => {
@@ -298,6 +332,19 @@ export default function AdminAuditLogsPage() {
       router.push('/auth/login');
     }
   }, [isAuthenticated, router]);
+
+  useEffect(() => {
+    const syncFromUrl = () => setUrlState(parseAuditUrlState(window.location.search));
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
+  useEffect(() => {
+    const query = serializeAuditUrlState(urlState);
+    const nextUrl = `${window.location.pathname}${query}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) window.history.replaceState(window.history.state, '', nextUrl);
+  }, [urlState]);
 
   // Build query params
   const queryParams = useMemo<AuditLogsQueryParams>(() => {
@@ -311,8 +358,10 @@ export default function AdminAuditLogsPage() {
     if (filterAction) params.action = filterAction as AuditAction;
     if (filterSeverity) params.severity = filterSeverity as AuditSeverity;
     if (filterStatus) params.status = filterStatus as 'success' | 'failure' | 'pending';
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
     return params;
-  }, [page, limit, debouncedSearch, filterAction, filterSeverity, filterStatus, sortBy, sortOrder]);
+  }, [page, limit, debouncedSearch, filterAction, filterSeverity, filterStatus, startDate, endDate, sortBy, sortOrder]);
 
   // Fetch audit logs
   const fetchLogs = useCallback(async () => {
@@ -323,6 +372,11 @@ export default function AdminAuditLogsPage() {
     try {
       const response = await apiService.getAuditLogs(queryParams);
       if (response.success) {
+        const lastPage = Math.max(1, response.data.totalPages);
+        if (page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
         setLogs(response.data.logs);
         setTotal(response.data.total);
         setTotalPages(response.data.totalPages);
@@ -339,7 +393,7 @@ export default function AdminAuditLogsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [isAuthenticated, queryParams]);
+  }, [isAuthenticated, page, queryParams]);
 
   // Fetch on mount and when params change
   useEffect(() => {
@@ -459,9 +513,10 @@ export default function AdminAuditLogsPage() {
                     <select
                       value={filterAction}
                       onChange={(e) => { setFilterAction(e.target.value as AuditAction | ''); setPage(1); }}
+                      aria-label="Event type"
                       className="bg-gray-800/50 border border-gray-700 rounded-lg pl-10 pr-8 py-2 text-sm text-white appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-colors min-w-[160px]"
                     >
-                      <option value="">All Actions</option>
+                      <option value="">All Event Types</option>
                       <optgroup label="User">
                         <option value="user.login">Login</option>
                         <option value="user.logout">Logout</option>
@@ -485,6 +540,29 @@ export default function AdminAuditLogsPage() {
                       </optgroup>
                     </select>
                   </div>
+
+                  <label className="flex flex-col gap-1 text-xs text-gray-400">
+                    From
+                    <input
+                      aria-label="Audit start date"
+                      type="date"
+                      value={startDate}
+                      max={endDate || undefined}
+                      onChange={(event) => { setStartDate(event.target.value); setPage(1); }}
+                      className="bg-gray-800/50 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs text-gray-400">
+                    To
+                    <input
+                      aria-label="Audit end date"
+                      type="date"
+                      value={endDate}
+                      min={startDate || undefined}
+                      onChange={(event) => { setEndDate(event.target.value); setPage(1); }}
+                      className="bg-gray-800/50 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+                    />
+                  </label>
 
                   {/* Severity filter */}
                   <select
@@ -568,20 +646,24 @@ export default function AdminAuditLogsPage() {
                       <FileText className="h-12 w-12 text-gray-600 mx-auto mb-4" />
                       <h3 className="text-lg font-medium text-gray-400 mb-2">No audit logs found</h3>
                       <p className="text-gray-500 text-sm mb-4">
-                        {debouncedSearch || filterAction || filterSeverity || filterStatus
+                        {debouncedSearch || filterAction || filterSeverity || filterStatus || startDate || endDate
                           ? 'Try adjusting your search filters.'
                           : 'No activity has been recorded yet.'}
                       </p>
-                      {(debouncedSearch || filterAction || filterSeverity || filterStatus) && (
+                      {(debouncedSearch || filterAction || filterSeverity || filterStatus || startDate || endDate) && (
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => {
                             setSearch('');
                             setDebouncedSearch('');
+                            setUrlState((current) => ({ ...current, search: '' }));
                             setFilterAction('');
                             setFilterSeverity('');
                             setFilterStatus('');
+                            setStartDate('');
+                            setEndDate('');
+                            setPage(1);
                           }}
                         >
                           Clear Filters
