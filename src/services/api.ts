@@ -59,11 +59,12 @@ import {
 } from "@/utils/retryUtils";
 import { horizonFetch } from "@/utils/horizonFetch";
 import { buildPaymentIdempotencyKey } from "@/utils/paymentIdempotency";
-import type { NotificationPreferences } from "@/types/notificationPreferences";
+
 import {
   PaymentOutcomeUnknownError,
   isPaymentOutcomeUnknown,
 } from "@/utils/paymentOutcome";
+import type { NotificationPreferences } from "@/types/notificationPreferences";
 import {
   apiResponseSchema,
   autoFundingStatsResponseSchema,
