@@ -13,6 +13,9 @@ export interface User {
   tokenType: "XLM";
   authProvider: "email" | "google";
   isEmailVerified: boolean;
+  role?: string;
+  roles?: string[];
+  permissions?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -299,6 +302,7 @@ export interface StellarTransaction {
   fee_charged: string;
   operation_count: number;
   successful: boolean;
+  status?: 'success' | 'pending' | 'failed';
   operations: StellarOperation[];
   /**
    * Memo value attached to the transaction, as returned by Horizon.
@@ -723,6 +727,10 @@ export interface ModalProps {
   children: React.ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
   className?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  onConfirm?: () => void;
+  danger?: boolean;
 }
 
 export interface CardProps {
@@ -870,6 +878,7 @@ export interface AuditLogsResponse {
     totalPages: number;
   };
   message?: string;
+  status?: number;
 }
 
 export interface AuditLogStats {

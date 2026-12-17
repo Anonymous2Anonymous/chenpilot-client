@@ -1,16 +1,25 @@
 import { useEffect } from 'react';
 import { useAppDispatch } from '@/store';
-import { setSessionExpirationTime, setSessionWarningActive } from '@/store/slices/authSlice';
+import {
+  refreshToken,
+  setSessionExpirationTime,
+  setSessionWarningActive,
+} from '@/store/slices/authSlice';
 import { sessionService, DEFAULT_SESSION_CONFIG } from '@/services/sessionService';
 
 /**
  * Hook to manage session lifecycle
  * Starts session on mount, handles expiration and extension
  */
-export function useSessionManagement() {
+export function useSessionManagement(isAuthenticated: boolean) {
   const dispatch = useAppDispatch();
 
   useEffect(() => {
+    if (!isAuthenticated) {
+      sessionService.clearSession();
+      return;
+    }
+
     // Sync with any existing session from other tabs
     sessionService.syncWithStoredSession();
 
@@ -19,6 +28,9 @@ export function useSessionManagement() {
 
     // Setup cross-tab synchronization
     const cleanupCrossTabSync = sessionService.setupCrossTabSync();
+    const cleanupResumeRevalidation = sessionService.setupResumeRevalidation(() => {
+      void dispatch(refreshToken()).unwrap().catch(() => undefined);
+    });
 
     // Handle warning trigger
     const unsubscribeWarning = sessionService.onWarning(() => {
@@ -41,8 +53,9 @@ export function useSessionManagement() {
       unsubscribeWarning();
       unsubscribeExtend();
       cleanupCrossTabSync?.();
+      cleanupResumeRevalidation();
     };
-  }, [dispatch]);
+  }, [dispatch, isAuthenticated]);
 }
 
 /**

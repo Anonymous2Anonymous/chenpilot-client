@@ -3,16 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { sendPaymentSchema, validateSendPayment, sanitizePaymentInput } from '@/utils/validation';
-import {
-  ContactMemoType,
-  ContactSelection,
-  PaymentStatusResult,
-  PaymentSubmissionResult,
-  SendPaymentRequest,
-  SUPPORTED_ASSETS,
-  TokenType,
-} from '@/types';
+
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -26,10 +17,7 @@ import {
   X,
   Loader2,
   AlertTriangle,
-  CheckCircle,
-  AlertCircle,
-  Clock3,
-  ExternalLink,
+
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import toast from 'react-hot-toast';
@@ -61,6 +49,9 @@ interface SendPaymentFormProps {
   /** Poll the backend for the outcome of a payment whose result was uncertain. */
   onCheckStatus?: (idempotencyKey: string) => Promise<PaymentStatusResult>;
   contacts: any[];
+  senderAddress?: string;
+  initialContactId?: string;
+  isOnline?: boolean;
   isLoading?: boolean;
   /** When false the form keeps the draft but blocks submission. Defaults to online. */
   isOnline?: boolean;
@@ -74,7 +65,6 @@ interface SendPaymentFormProps {
   initialContactId?: string;
 }
 
-type PaymentPhase = 'editing' | 'review' | 'pending' | 'completed' | 'failed' | 'uncertain';
 
 export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
   onSubmit,
@@ -95,6 +85,7 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSelfTransfer, setIsSelfTransfer] = useState(false);
   const [selfTransferAcknowledged, setSelfTransferAcknowledged] = useState(false);
+
   // Screen-reader status for submission (#307)
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   // Review / safe-status flow
@@ -115,8 +106,11 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
     setValue,
     watch,
     reset,
+    clearErrors,
+    trigger,
   } = useForm<SendPaymentRequest>({
     resolver: zodResolver(sendPaymentSchema),
+    shouldFocusError: true,
     defaultValues: {
       tokenType: defaultTokenType,
       memoType: 'none',
@@ -151,21 +145,7 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialContactId, contacts, selectedContact]);
 
-  // Once a draft exists and connectivity drops, offer an explicit retry when it returns
-  useEffect(() => {
-    if (!isOnline && hasPaymentDraft) {
-      setRetryAvailable(true);
-    }
-  }, [hasPaymentDraft, isOnline]);
 
-  // Accessible summary of the selected asset and memo, announced on change (#a11y)
-  const memoSummary =
-    watchedMemoType === 'none' || !watchedMemoType
-      ? 'No memo'
-      : watchedMemo?.trim()
-        ? `${watchedMemoType} memo: ${watchedMemo}`
-        : `${watchedMemoType} memo`;
-  const selectionSummary = `Payment asset: ${watchedToken ?? defaultTokenType}. ${memoSummary}.`;
 
   // Check self-transfer on every address field change
   const handleRecipientChange = (value: string) => {
@@ -213,20 +193,7 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
     // acknowledging.  This is a UX safeguard only — the backend is the
     // authoritative check.
     if (isSelfTransfer && !selfTransferAcknowledged) {
-      toast.error('Please read and acknowledge the self-transfer warning before sending.', SILENT_TOAST);
-      return;
-    }
 
-    const sanitizedData = sanitizePaymentInput(data) as SendPaymentRequest;
-    if (selectedContact) {
-      sanitizedData.recipientContactId = selectedContact.id;
-    }
-
-    // Validate again (defensive programming)
-    const validation = validateSendPayment(sanitizedData);
-    if (!validation.isValid) {
-      validation.errors.forEach((error) => toast.error(error, SILENT_TOAST));
-      setAnnouncement({ text: `Payment not sent: ${validation.errors[0] ?? 'invalid details'}`, tone: 'assertive' });
       return;
     }
 
@@ -250,137 +217,12 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
     setPaymentError(null);
     setAnnouncement({ text: 'Sending payment…', tone: 'polite' });
     try {
-      const result = (await onSubmit(reviewPayment, idempotencyKey)) as
-        | PaymentSubmissionResult
-        | undefined;
-      const status = result?.status;
-      setPaymentResult(result ?? null);
-      setPaymentPhase(
-        status === 'confirmed' ? 'completed' : status === 'failed' ? 'failed' : 'pending',
-      );
-      setAnnouncement({
-        text: status === 'confirmed' ? 'Payment confirmed.' : status === 'failed' ? 'Payment failed.' : 'Payment submitted.',
-        tone: status === 'failed' ? 'assertive' : 'polite',
-      });
-    } catch (error: unknown) {
-      console.error('Payment submission error:', error);
-      if (isPaymentOutcomeUnknown(error)) {
-        setPaymentError(error instanceof Error ? error.message : 'Payment outcome is unknown.');
-        setPaymentPhase('uncertain');
-        setAnnouncement({ text: 'Payment status unknown. Check the payment status before retrying.', tone: 'assertive' });
-      } else {
-        const message = error instanceof Error ? error.message : 'Failed to submit payment.';
-        setPaymentError(message);
-        setReviewPayment(null);
-        setIdempotencyKey(null);
-        setPaymentPhase('editing');
-        toast.error(message, SILENT_TOAST);
-        setAnnouncement({ text: `Payment failed: ${message}`, tone: 'assertive' });
-      }
+
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const checkPaymentStatus = async () => {
-    if (!idempotencyKey || !onCheckStatus) return;
-
-    setIsCheckingStatus(true);
-    setStatusCheckMessage(null);
-    try {
-      const result = await onCheckStatus(idempotencyKey);
-      if (result.status === 'confirmed') {
-        setPaymentResult(result);
-        setPaymentPhase('completed');
-      } else if (result.status === 'failed') {
-        setPaymentResult(result);
-        setPaymentPhase('failed');
-      } else if (result.status === 'pending' || result.status === 'submitted') {
-        setPaymentResult(result);
-        setPaymentPhase('pending');
-      } else {
-        setStatusCheckMessage('No final status is available yet. Keep this screen open and check again; do not resend the payment.');
-      }
-    } catch {
-      setStatusCheckMessage('Status could not be retrieved. The payment may still have been submitted; check again before taking further action.');
-    } finally {
-      setIsCheckingStatus(false);
-    }
-  };
-
-  const startFreshPayment = () => {
-    reset({ tokenType: defaultTokenType, memoType: 'none' });
-    setSelectedContact(null);
-    setReviewPayment(null);
-    setIdempotencyKey(null);
-    setPaymentResult(null);
-    setPaymentError(null);
-    setStatusCheckMessage(null);
-    setRetryAvailable(false);
-    setIsSelfTransfer(false);
-    setSelfTransferAcknowledged(false);
-    setPaymentPhase('editing');
-  };
-
-  if (paymentPhase === 'pending' || paymentPhase === 'completed' || paymentPhase === 'failed' || paymentPhase === 'uncertain') {
-    const transactionReference = paymentResult?.transactionHash ?? paymentResult?.transactionId;
-
-    return (
-      <Card className="space-y-5 border border-gray-700 bg-gray-950 p-6 text-white">
-        <div className="flex items-start gap-3">
-          {paymentPhase === 'completed' ? (
-            <CheckCircle className="mt-0.5 h-5 w-5 text-emerald-400" aria-hidden="true" />
-          ) : paymentPhase === 'pending' ? (
-            <Clock3 className="mt-0.5 h-5 w-5 text-amber-300" aria-hidden="true" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-5 w-5 text-amber-300" aria-hidden="true" />
-          )}
-          <div>
-            <h2 className="text-lg font-semibold">
-              {paymentPhase === 'completed' ? 'Payment confirmed' : paymentPhase === 'failed' ? 'Payment failed' : paymentPhase === 'pending' ? 'Payment submitted' : 'Payment status unknown'}
-            </h2>
-            <p className="mt-1 text-sm text-gray-300">
-              {paymentPhase === 'completed'
-                ? 'The server confirmed this payment.'
-                : paymentPhase === 'failed'
-                  ? paymentResult?.message ?? 'The server confirmed that this payment failed.'
-                  : paymentPhase === 'pending'
-                    ? 'The server accepted this payment. Check its status for confirmation.'
-                    : paymentError ?? 'We could not determine whether the payment was submitted.'}
-            </p>
-          </div>
-        </div>
-
-        {reviewPayment && (
-          <dl className="grid gap-3 border-y border-gray-800 py-4 text-sm sm:grid-cols-2">
-            <div><dt className="text-gray-400">Recipient</dt><dd className="break-all font-mono text-gray-100">{reviewPayment.recipientAddress}</dd></div>
-            <div><dt className="text-gray-400">Amount</dt><dd className="text-gray-100">{reviewPayment.amount} {reviewPayment.tokenType}</dd></div>
-          </dl>
-        )}
-
-        {transactionReference && (
-          <div className="space-y-1 text-sm">
-            <p className="text-gray-400">Transaction reference</p>
-            <p className="break-all font-mono text-gray-100">{transactionReference}</p>
-          </div>
-        )}
-
-        {(paymentPhase === 'pending' || paymentPhase === 'uncertain') && onCheckStatus && (
-          <div className="space-y-3">
-            {statusCheckMessage && <p role="status" className="text-sm text-amber-200">{statusCheckMessage}</p>}
-            <Button type="button" onClick={checkPaymentStatus} disabled={isCheckingStatus}>
-              {isCheckingStatus ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <ExternalLink className="mr-2 h-4 w-4" aria-hidden="true" />}
-              Check payment status
-            </Button>
-          </div>
-        )}
-
-        {(paymentPhase === 'completed' || paymentPhase === 'failed') && (
-          <Button type="button" onClick={startFreshPayment}>Start a new payment</Button>
-        )}
-      </Card>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -470,24 +312,7 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
             <Input
               id="recipient-address"
               {...register('recipientAddress', {
-                onChange: (e: React.ChangeEvent<HTMLInputElement>) => handleRecipientChange(e.target.value),
-              })}
-              placeholder="GABCD1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
-              className={cn(
-                'font-mono text-sm',
-                selectedContact && 'bg-blue-500/5 border-blue-500/30',
-                isSelfTransfer && 'border-yellow-500/70'
-              )}
-              disabled={!!selectedContact}
-              aria-invalid={!!errors.recipientAddress || isSelfTransfer}
-              aria-describedby={
-                [
-                  errors.recipientAddress ? 'recipient-address-error' : null,
-                  isSelfTransfer ? 'self-transfer-warning' : null,
-                ]
-                  .filter(Boolean)
-                  .join(' ') || undefined
-              }
+
             />
             {errors.recipientAddress && (
               <p
@@ -537,7 +362,7 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
             <label htmlFor="send-amount" className="block text-sm font-medium text-gray-300 mb-2">
               {tt('payment.amount')}
             </label>
-            <div className="flex space-x-2">
+            <div className="form-row-wrap">
               <Input
                 id="send-amount"
                 {...register('amount')}
@@ -584,9 +409,9 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
             <div className="space-y-2">
               <select
                 id="memo-type-select"
-                {...register('memoType')}
+                {...memoTypeRegistration}
+                onChange={handleMemoTypeChange}
                 className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                aria-label={tt('payment.memoType')}
               >
                 <option value="none">No Memo</option>
                 <option value="text">Text Memo</option>
@@ -599,6 +424,8 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
                   id="memo-value-input"
                   aria-label={tt('payment.memoValue')}
                   {...register('memo')}
+                  aria-invalid={Boolean(errors.memo)}
+                  aria-describedby={errors.memo ? 'memo-value-error' : undefined}
                   placeholder={
                     watchedMemoType === 'text'
                       ? 'Enter memo text (max 28 characters)'
@@ -615,12 +442,12 @@ export const SendPaymentForm: React.FC<SendPaymentFormProps> = ({
               )}
             </div>
             {errors.memo && (
-              <p role="alert" className="mt-1 text-xs text-red-400">
+              <p id="memo-value-error" role="alert" className="mt-1 text-xs text-red-400">
                 {tv(errors.memo.message)}
               </p>
             )}
             {errors.memoType && (
-              <p role="alert" className="mt-1 text-xs text-red-400">
+              <p id="memo-type-error" role="alert" className="mt-1 text-xs text-red-400">
                 {tv(errors.memoType.message)}
               </p>
             )}

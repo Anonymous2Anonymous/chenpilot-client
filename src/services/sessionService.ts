@@ -17,6 +17,7 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
 class SessionService {
   private expirationTime: number | null = null;
   private warningTriggeredTime: number | null = null;
+  private warningTimeMs: number | null = null;
   private timeoutId: NodeJS.Timeout | null = null;
   private warningTimeoutId: NodeJS.Timeout | null = null;
   private callbacks = {
@@ -32,6 +33,7 @@ class SessionService {
     // Set expiration time
     this.expirationTime = Date.now() + config.sessionTimeout;
     this.warningTriggeredTime = null;
+    this.warningTimeMs = config.warningTime;
 
     // Calculate when to show warning
     const warningTriggerTime = config.sessionTimeout - config.warningTime;
@@ -78,6 +80,7 @@ class SessionService {
     this.clearTimers();
     this.expirationTime = null;
     this.warningTriggeredTime = null;
+    this.warningTimeMs = null;
     if (typeof window !== "undefined") {
       localStorage.removeItem("session_expiration");
     }
@@ -114,6 +117,43 @@ class SessionService {
   isSessionActive(): boolean {
     const timeUntilExpiration = this.getTimeUntilExpiration();
     return timeUntilExpiration !== null && timeUntilExpiration > 0;
+  }
+
+  /** Reconcile absolute deadlines when browser timers were throttled in a background tab. */
+  reconcileSession() {
+    if (this.expirationTime === null) return;
+
+    const timeUntilExpiration = this.expirationTime - Date.now();
+    if (timeUntilExpiration <= 0) {
+      this.triggerExpiration();
+      return;
+    }
+
+    if (
+      this.warningTriggeredTime === null &&
+      timeUntilExpiration <= (this.warningTimeMs ?? DEFAULT_SESSION_CONFIG.warningTime)
+    ) {
+      this.triggerWarning();
+    }
+  }
+
+  /** Recheck on tab resume; API calls still perform server validation via the 401 interceptor. */
+  setupResumeRevalidation(onResume?: () => void): () => void {
+    if (typeof window === "undefined") return () => undefined;
+
+    const revalidate = () => {
+      if (document.visibilityState === "visible") {
+        this.reconcileSession();
+        if (this.isSessionActive()) onResume?.();
+      }
+    };
+    document.addEventListener("visibilitychange", revalidate);
+    window.addEventListener("pageshow", revalidate);
+
+    return () => {
+      document.removeEventListener("visibilitychange", revalidate);
+      window.removeEventListener("pageshow", revalidate);
+    };
   }
 
   onWarning(callback: () => void): () => void {
@@ -154,6 +194,7 @@ class SessionService {
     const storedTime = this.getStoredExpirationTime();
     if (storedTime) {
       this.expirationTime = storedTime;
+      this.warningTimeMs = DEFAULT_SESSION_CONFIG.warningTime;
     }
   }
 
@@ -172,6 +213,7 @@ class SessionService {
           const newExpirationTime = parseInt(e.newValue, 10);
           if (!isNaN(newExpirationTime)) {
             this.expirationTime = newExpirationTime;
+            this.warningTimeMs = DEFAULT_SESSION_CONFIG.warningTime;
             // Restart timers with new expiration time
             const now = Date.now();
             const timeUntilExpiration = newExpirationTime - now;

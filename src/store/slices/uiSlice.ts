@@ -2,7 +2,7 @@ import { createSlice, PayloadAction, createAction } from "@reduxjs/toolkit";
 import { readActiveUserId, readLanguagePreference, saveLanguagePreference } from "@/lib/i18n/languagePreference";
 import { readSavedTheme, saveTheme } from "@/lib/theme";
 import { readTranslationLanguage, saveTranslationLanguage, TranslationLanguage } from "@/lib/translation";
-import { readLocalePreference, saveLocalePreference } from "@/lib/i18n/localePreference";
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface RetryStatus {
@@ -27,7 +27,8 @@ export interface ThemeState {
   localePreferences: LocalePreferences;
   retryStatus: RetryStatus | null;
   sidebarOpen: boolean;
-  notifications: unknown[];
+  notifications: NotificationItem[];
+  notificationHistoryOpen: boolean;
   modals: Record<string, boolean>;
 }
 
@@ -43,7 +44,8 @@ const initialState: ThemeState = {
   },
   retryStatus: null,
   sidebarOpen: false,
-  notifications: [],
+  notifications: typeof window !== "undefined" ? loadPersistedNotifications() : [],
+  notificationHistoryOpen: false,
   modals: {},
 };
 
@@ -110,9 +112,16 @@ export const uiSlice = createSlice({
     /**
      * Called by the retry interceptor before each retry attempt.
      * Overwrites any previous status with the latest attempt info.
+     * Defaults maxAttempts to RETRY_POLICY.maxAttempts when omitted.
      */
-    setRetryStatus: (state, action: PayloadAction<RetryStatus>) => {
-      state.retryStatus = action.payload;
+    setRetryStatus: (
+      state,
+      action: PayloadAction<Omit<RetryStatus, "maxAttempts"> & { maxAttempts?: number }>
+    ) => {
+      state.retryStatus = {
+        ...action.payload,
+        maxAttempts: action.payload.maxAttempts ?? RETRY_POLICY.maxAttempts,
+      };
     },
     /**
      * Called by the retry interceptor when the request finally succeeds,
@@ -121,11 +130,100 @@ export const uiSlice = createSlice({
     clearRetryStatus: (state) => {
       state.retryStatus = null;
     },
+
+    // ── Notification History Reducers (#318) ──
+
+    addNotification: (
+      state,
+      action: PayloadAction<{
+        id?: string;
+        type?: "success" | "error" | "warning" | "info";
+        category?: NotificationCategory;
+        title: string;
+        message: string;
+        timestamp?: string;
+        read?: boolean;
+        link?: string;
+        metadata?: {
+          status?: "pending" | "confirmed" | "failed" | "info";
+          transactionHash?: string;
+          conversationId?: string;
+        };
+      }>
+    ) => {
+      const id = action.payload.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const item: NotificationItem = {
+        id,
+        type: action.payload.type || "info",
+        category: action.payload.category || "system",
+        title: action.payload.title,
+        message: action.payload.message,
+        timestamp: action.payload.timestamp || new Date().toISOString(),
+        read: action.payload.read ?? false,
+        link: action.payload.link,
+        metadata: action.payload.metadata,
+      };
+
+      const existingIndex = state.notifications.findIndex((n) => n.id === id);
+      if (existingIndex >= 0) {
+        state.notifications[existingIndex] = item;
+      } else {
+        state.notifications.unshift(item);
+      }
+
+      if (state.notifications.length > MAX_NOTIFICATION_HISTORY) {
+        state.notifications = state.notifications.slice(0, MAX_NOTIFICATION_HISTORY);
+      }
+
+      savePersistedNotifications(state.notifications);
+    },
+    markNotificationAsRead: (state, action: PayloadAction<string>) => {
+      const item = state.notifications.find((n) => n.id === action.payload);
+      if (item) {
+        item.read = true;
+        savePersistedNotifications(state.notifications);
+      }
+    },
+    markAllNotificationsAsRead: (state) => {
+      state.notifications.forEach((n) => {
+        n.read = true;
+      });
+      savePersistedNotifications(state.notifications);
+    },
+    clearNotification: (state, action: PayloadAction<string>) => {
+      state.notifications = state.notifications.filter((n) => n.id !== action.payload);
+      savePersistedNotifications(state.notifications);
+    },
+    clearAllNotifications: (state) => {
+      state.notifications = [];
+      clearPersistedNotifications();
+    },
+    setNotificationHistoryOpen: (state, action: PayloadAction<boolean>) => {
+      state.notificationHistoryOpen = action.payload;
+    },
+    toggleNotificationHistory: (state) => {
+      state.notificationHistoryOpen = !state.notificationHistoryOpen;
+    },
   },
   extraReducers: (builder) => {
     builder.addCase(initializeUI, (state, action) => {
       state.mode = action.payload.theme;
       state.language = action.payload.language;
+      if (typeof window !== "undefined") {
+        state.notifications = loadPersistedNotifications();
+      }
+    });
+
+    // Clear notifications on logout / auth clear (#318)
+    builder.addCase("auth/clearAuth", (state) => {
+      state.notifications = [];
+      state.notificationHistoryOpen = false;
+      clearPersistedNotifications();
+    });
+    builder.addCase("auth/logout/fulfilled", (state) => {
+      state.notifications = [];
+      state.notificationHistoryOpen = false;
+      clearPersistedNotifications();
     });
   },
 });
@@ -140,6 +238,13 @@ export const {
   setLocalePreferences,
   setRetryStatus,
   clearRetryStatus,
-} =
-  uiSlice.actions;
+  addNotification,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
+  clearNotification,
+  clearAllNotifications,
+  setNotificationHistoryOpen,
+  toggleNotificationHistory,
+} = uiSlice.actions;
+
 export default uiSlice.reducer;

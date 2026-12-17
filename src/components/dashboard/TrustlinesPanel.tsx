@@ -11,6 +11,7 @@ import { Trustline } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Modal } from '@/components/ui/Modal';
 import {
   ShieldCheck,
   Plus,
@@ -67,6 +68,9 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
   const [copiedIssuer, setCopiedIssuer] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
+  const [hiddenAssetKeys, setHiddenAssetKeys] = useState<string[]>([]);
+  const [removalCandidate, setRemovalCandidate] = useState<Trustline | null>(null);
+  const [removalOutcome, setRemovalOutcome] = useState<string | null>(null);
 
   const loadTrustlines = useCallback(async () => {
     if (!publicKey) return;
@@ -83,6 +87,15 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
       loadTrustlines();
     }
   }, [publicKey, loadTrustlines]);
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem('hidden-wallet-assets');
+      setHiddenAssetKeys(stored ? JSON.parse(stored) : []);
+    } catch {
+      setHiddenAssetKeys([]);
+    }
+  }, []);
 
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
@@ -154,9 +167,27 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
     }
   };
 
-  const handleRemoveTrustline = async (item: Trustline) => {
+  const getAssetKey = (item: Trustline) => `${item.assetCode}:${item.assetIssuer}`;
+
+  const toggleHiddenAsset = (item: Trustline) => {
+    const key = getAssetKey(item);
+    setHiddenAssetKeys((current) => {
+      const next = current.includes(key)
+        ? current.filter((candidate) => candidate !== key)
+        : [...current, key];
+      try {
+        window.localStorage.setItem('hidden-wallet-assets', JSON.stringify(next));
+      } catch {
+        // Storage can be unavailable; the preference still works for the session.
+      }
+      return next;
+    });
+  };
+
+  const openRemoveConfirmation = (item: Trustline) => {
     setFormError(null);
     setWarningMessage(null);
+    setRemovalOutcome(null);
 
     const balanceNum = parseFloat(item.balance || '0');
     if (balanceNum > 0) {
@@ -166,27 +197,34 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
       return;
     }
 
-    const key = `${item.assetCode}-${item.assetIssuer}`;
+    setRemovalCandidate(item);
+  };
+
+  const confirmRemoveTrustline = async () => {
+    if (!removalCandidate) return;
+
+    const key = getAssetKey(removalCandidate);
     try {
       setRemovingAsset(key);
       await dispatch(
         removeAccountTrustline({
           publicKey,
-          assetCode: item.assetCode,
-          assetIssuer: item.assetIssuer,
+          assetCode: removalCandidate.assetCode,
+          assetIssuer: removalCandidate.assetIssuer,
         })
       ).unwrap();
-      toast.success(`Trustline for ${item.assetCode} removed.`);
+      setRemovalOutcome(`Trustline removed successfully: ${removalCandidate.assetCode} (${removalCandidate.assetIssuer}).`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err || 'Failed to remove trustline.');
+      setRemovalOutcome(`Removal failed: ${msg}`);
       setFormError(msg);
-      toast.error(msg);
     } finally {
       setRemovingAsset(null);
     }
   };
 
   return (
+    <>
     <Card className={`p-6 border border-white/10 bg-slate-900/60 backdrop-blur-md rounded-2xl shadow-xl ${className}`}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-5 border-b border-white/10 gap-3">
@@ -272,7 +310,9 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {trustlines.map((item: Trustline) => {
               const itemKey = `${item.assetCode}-${item.assetIssuer}`;
-              const isRemoving = removingAsset === itemKey;
+              const assetKey = getAssetKey(item);
+              const isHidden = hiddenAssetKeys.includes(assetKey);
+              const isRemoving = removingAsset === assetKey;
               const hasBalance = parseFloat(item.balance || '0') > 0;
 
               return (
@@ -301,7 +341,7 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleRemoveTrustline(item)}
+                      onClick={() => openRemoveConfirmation(item)}
                       disabled={isRemoving}
                       title={hasBalance ? 'Cannot remove trustline while balance > 0' : 'Remove trustline'}
                       className="text-red-400 hover:text-red-300 hover:bg-red-500/10 h-8 px-2.5 text-xs"
@@ -315,7 +355,19 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
                         </>
                       )}
                     </Button>
+                    <button
+                      type="button"
+                      onClick={() => toggleHiddenAsset(item)}
+                      className="mt-2 text-xs text-slate-400 hover:text-cyan-300"
+                      aria-label={`${isHidden ? 'Show' : 'Hide'} ${item.assetCode} asset`}
+                    >
+                      {isHidden ? 'Show in wallet summary' : 'Hide from wallet summary'}
+                    </button>
                   </div>
+
+                  {isHidden && (
+                    <p className="mt-2 text-xs text-amber-300">Hidden from wallet summaries; trustline retained.</p>
+                  )}
 
                   <div className="mt-3 pt-3 border-t border-white/5 space-y-1">
                     <div className="flex items-center justify-between text-xs text-slate-400">
@@ -434,6 +486,36 @@ export const TrustlinesPanel: React.FC<TrustlinesPanelProps> = ({ className = ''
         </Button>
       </form>
     </Card>
+    <Modal
+      isOpen={removalCandidate !== null}
+      onClose={() => { setRemovalCandidate(null); setRemovalOutcome(null); }}
+      title="Confirm trustline removal"
+      className="bg-slate-950 text-white border border-white/10"
+      titleClassName="text-white"
+    >
+      {removalCandidate && (
+        <div className="space-y-4">
+          <p className="text-sm text-slate-300">
+            Remove <strong>{removalCandidate.assetCode}</strong> from issuer <strong className="break-all font-mono">{removalCandidate.assetIssuer}</strong>?
+          </p>
+          <p className="text-sm text-amber-300">
+            This can stop future receipt of this asset. Zero balances are required before removal.
+          </p>
+          {removalOutcome && <p role="status" className="text-sm text-slate-200">{removalOutcome}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => { setRemovalCandidate(null); setRemovalOutcome(null); }}>
+              {removalOutcome ? 'Done' : 'Cancel'}
+            </Button>
+            {!removalOutcome && (
+              <Button type="button" variant="danger" onClick={confirmRemoveTrustline} disabled={removingAsset !== null}>
+                {removingAsset ? 'Removing...' : 'Remove trustline'}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </Modal>
+    </>
   );
 };
 

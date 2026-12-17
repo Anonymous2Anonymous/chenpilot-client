@@ -2,7 +2,7 @@
 
 import React, { FormEvent, useEffect, useState } from "react";
 import { useAppDispatch, useAppSelector } from "@/store";
-import { fetchProfile, logout } from "@/store/slices/authSlice";
+import { fetchProfile, logout, updateProfile } from "@/store/slices/authSlice";
 import { SignInActivity } from "@/components/settings/SignInActivity";
 import { useReauthPrompt } from "@/components/auth/ReauthDialog";
 import { withRecentAuth } from "@/services/auth.service";
@@ -28,6 +28,7 @@ import { PasswordStrengthMeter } from "@/components/auth/(register)/passwordStre
 import { changePasswordSchema } from "@/utils/validation";
 import { NotificationPermissionStatus } from "@/components/settings/NotificationPermissionStatus";
 import { NotificationPreferencesSection } from "@/components/settings/NotificationPreferencesSection";
+import { Modal } from "@/components/ui/Modal";
 
 export default function SettingsPage() {
   const dispatch = useAppDispatch();
@@ -51,8 +52,15 @@ export default function SettingsPage() {
   const [isSecurityActionLoading, setIsSecurityActionLoading] = useState(false);
   const [deletionStatus, setDeletionStatus] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
   // Password prompt for server step-up challenges (REAUTH_REQUIRED) on sensitive calls (#255)
   const reauth = useReauthPrompt();
+
+  // Profile edit state
+  const [isEditing, setIsEditing] = useState(false);
+  const [editedName, setEditedName] = useState(user?.name || '');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'pending' | 'success' | 'error'>('idle');
+  const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -180,12 +188,68 @@ export default function SettingsPage() {
         );
 
         await dispatch(logout());
+        setIsDeleteAccountOpen(false);
       }
     } catch (error: unknown) {
       setDeletionStatus(describeSensitiveActionError(error) || "Account deletion failed.");
     } finally {
       reauth.close();
       setIsDeleting(false);
+    }
+  };
+
+  const handleEditClick = () => {
+    setIsEditing(true);
+    setEditedName(user?.name || '');
+    setSaveStatus('idle');
+    setLocalError(null);
+  };
+
+  const handleCancelClick = () => {
+    setIsEditing(false);
+    setEditedName(user?.name || '');
+    setSaveStatus('idle');
+    setLocalError(null);
+  };
+
+  const handleSaveClick = async () => {
+    // Validate name
+    if (!editedName || editedName.trim().length === 0) {
+      setLocalError('Name is required');
+      setSaveStatus('error');
+      return;
+    }
+
+    if (editedName.trim().length < 2) {
+      setLocalError('Name must be at least 2 characters');
+      setSaveStatus('error');
+      return;
+    }
+
+    if (editedName.trim().length > 50) {
+      setLocalError('Name must be less than 50 characters');
+      setSaveStatus('error');
+      return;
+    }
+
+    setSaveStatus('pending');
+    setLocalError(null);
+
+    try {
+      const result = await dispatch(updateProfile({ name: editedName.trim() }));
+
+      if (updateProfile.fulfilled.match(result)) {
+        setSaveStatus('success');
+        setIsEditing(false);
+        // Clear success message after 3 seconds
+        setTimeout(() => setSaveStatus('idle'), 3000);
+      } else {
+        setSaveStatus('error');
+        setLocalError(result.payload as string || 'Failed to update profile');
+      }
+    } catch {
+      setSaveStatus('error');
+      setLocalError('An unexpected error occurred');
     }
   };
 
@@ -224,13 +288,56 @@ export default function SettingsPage() {
 
             <div className="space-y-6">
               <section id="settings-profile" aria-labelledby="settings-profile-heading" className="scroll-mt-20 space-y-6">
-                <h2 id="settings-profile-heading" className="sr-only">Profile</h2>
+                <h2 id="settings-profile-heading" tabIndex={-1} className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-black focus:px-2 focus:py-1">Profile</h2>
               {/* Profile Settings */}
               <Card>
                 <div className="p-6">
-                  <h3 className="mb-4 text-lg font-medium text-white">
-                    {t(language, "settings.profile")}
-                  </h3>
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-lg font-medium text-white">
+                      {t(language, "settings.profile")}
+                    </h3>
+                    {!isEditing ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleEditClick}
+                      >
+                        Edit Profile
+                      </Button>
+                    ) : (
+                      <div className="flex space-x-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleCancelClick}
+                          disabled={saveStatus === 'pending'}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={handleSaveClick}
+                          loading={saveStatus === 'pending'}
+                          disabled={saveStatus === 'pending'}
+                        >
+                          Save
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Success/Error Messages */}
+                  {saveStatus === 'success' && (
+                    <div className="mb-4 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
+                      <p className="text-green-400 text-sm">Profile updated successfully!</p>
+                    </div>
+                  )}
+                  {localError && (
+                    <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
+                      <p className="text-red-400 text-sm">{localError}</p>
+                    </div>
+                  )}
 
                   {isLoading ? (
                     <div className="mb-4 flex items-center space-x-3">
@@ -265,10 +372,19 @@ export default function SettingsPage() {
                   <div className="space-y-4">
                     <Input
                       label="Name"
-                      helperText="Managed by your account. Editing isn't available here yet."
-                      value={user?.name || ""}
-                      disabled
+                      value={isEditing ? editedName : user?.name || ""}
+                      onChange={isEditing ? (e) => {
+                        setEditedName(e.target.value);
+                        // Clear error when user types
+                        if (localError) {
+                          setLocalError(null);
+                          setSaveStatus('idle');
+                        }
+                      } : undefined}
+                      disabled={!isEditing}
                       placeholder="Your display name"
+                      helperText={isEditing ? "Enter your display name" : "Your display name"}
+                      error={localError && saveStatus === 'error' ? ' ' : undefined}
                     />
 
                     <Input
@@ -303,7 +419,7 @@ export default function SettingsPage() {
               </section>
 
               <section id="settings-appearance" aria-labelledby="settings-appearance-heading" className="scroll-mt-20 space-y-6">
-                <h2 id="settings-appearance-heading" className="sr-only">Appearance & language</h2>
+                <h2 id="settings-appearance-heading" tabIndex={-1} className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-black focus:px-2 focus:py-1">Appearance & language</h2>
               {/* Appearance Settings */}
               <Card>
                 <div className="p-6">
@@ -436,14 +552,14 @@ export default function SettingsPage() {
               </section>
 
               <section id="settings-wallet" aria-labelledby="settings-wallet-heading" className="scroll-mt-20 space-y-6">
-                <h2 id="settings-wallet-heading" className="sr-only">Wallet</h2>
+                <h2 id="settings-wallet-heading" tabIndex={-1} className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-black focus:px-2 focus:py-1">Wallet</h2>
               {/* Stellar Trustlines Management */}
               <TrustlinesPanel />
 
               </section>
 
               <section id="settings-notifications" aria-labelledby="settings-notifications-heading" className="scroll-mt-20 space-y-6">
-                <h2 id="settings-notifications-heading" className="sr-only">Notifications</h2>
+                <h2 id="settings-notifications-heading" tabIndex={-1} className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-black focus:px-2 focus:py-1">Notifications</h2>
               {/* Notifications */}
               <Card>
                 <div className="p-6">
@@ -463,7 +579,7 @@ export default function SettingsPage() {
               </section>
 
               <section id="settings-security" aria-labelledby="settings-security-heading" className="scroll-mt-20 space-y-6">
-                <h2 id="settings-security-heading" className="sr-only">Security</h2>
+                <h2 id="settings-security-heading" tabIndex={-1} className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-black focus:px-2 focus:py-1">Security</h2>
               {/* Security. Sensitive calls also honour server step-up challenges (#255, ADR-0006) */}
               <Card>
                 <div className="p-6">
@@ -510,7 +626,10 @@ export default function SettingsPage() {
                     <DangerZone
                       email={user?.email || ""}
                       disabled={isDeleting}
-                      onDelete={handleDeleteAccount}
+                      onDelete={() => {
+                        setDeletionStatus(null);
+                        setIsDeleteAccountOpen(true);
+                      }}
                     />
 
                     {deletionStatus && (
@@ -635,6 +754,47 @@ export default function SettingsPage() {
           </div>
         )}
       </div>
+
+      {/* Delete Account Confirmation Modal */}
+      <Modal
+        isOpen={isDeleteAccountOpen}
+        onClose={() => {
+          if (!isDeleting) setIsDeleteAccountOpen(false);
+        }}
+        title="Delete Account"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600 dark:text-gray-300">
+            You are about to permanently delete the account for{" "}
+            <strong>{user?.email || "this user"}</strong> and all associated data.
+            This action cannot be undone.
+          </p>
+          {deletionStatus && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {deletionStatus}
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={isDeleting}
+              onClick={() => setIsDeleteAccountOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={isDeleting}
+              loading={isDeleting}
+              onClick={() => void handleDeleteAccount()}
+            >
+              Delete Account
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </ChatLayout>
   );
 }
