@@ -21,6 +21,31 @@ const message = (delivery?: NonNullable<ChatMessage['metadata']>['delivery']): C
 });
 
 describe('UserMessage delivery state (#266)', () => {
+  it('exposes accessible names for message actions and hides decorative icons', () => {
+    render(
+      <UserMessage
+        message={message()}
+        onEdit={vi.fn()}
+        onReply={vi.fn()}
+      />,
+    );
+
+    for (const name of ['Copy message', 'Edit message', 'Reply in thread']) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveAttribute('title', name);
+      expect(button.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }));
+    const saveButton = screen.getByRole('button', { name: 'Save changes' });
+    const cancelButton = screen.getByRole('button', { name: 'Cancel editing message' });
+
+    expect(saveButton).toHaveAttribute('title', 'Save changes');
+    expect(saveButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(cancelButton).toHaveAttribute('title', 'Cancel editing message');
+    expect(cancelButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+  });
+
   it('offers retry only for failed messages', () => {
     const onRetry = vi.fn();
     const { rerender } = render(<UserMessage message={message('failed')} onRetry={onRetry} />);

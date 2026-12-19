@@ -4,7 +4,7 @@ import React, { useState, useMemo } from 'react';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { addTag, removeTag, setSelectedTags, toggleConversationPin } from '@/store/slices/chatSlice';
 import { Conversation } from '@/types';
-import { X, Plus, Tag, Trash2 } from 'lucide-react';
+import { X, Plus, Star, Tag, Trash2 } from 'lucide-react';
 
 interface ConversationManagerProps {
   onSelectConversation?: (conversation: Conversation) => void;
@@ -67,7 +67,7 @@ export const ConversationManager: React.FC<ConversationManagerProps> = ({ onSele
       {/* Tag Filter Section */}
       <div className="bg-gray-800/50 rounded-lg p-4 border border-gray-700">
         <div className="flex items-center mb-3">
-          <Tag className="h-4 w-4 text-gray-400 mr-2" />
+          <Tag aria-hidden="true" className="h-4 w-4 text-gray-400 mr-2" />
           <h3 className="text-sm font-medium text-white">Filter by Tags</h3>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -122,11 +122,12 @@ export const ConversationManager: React.FC<ConversationManagerProps> = ({ onSele
                   <button
                     type="button"
                     aria-label={conversation.pinned ? `Unpin ${conversation.title}` : `Pin ${conversation.title}`}
+                    title={conversation.pinned ? `Unpin ${conversation.title}` : `Pin ${conversation.title}`}
                     aria-pressed={Boolean(conversation.pinned)}
                     onClick={() => dispatch(toggleConversationPin(conversation.id))}
                     className="ml-2 rounded p-1 text-gray-400 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
                   >
-                    <Star className={`h-4 w-4 ${conversation.pinned ? "fill-amber-300 text-amber-300" : ""}`} />
+                    <Star aria-hidden="true" className={`h-4 w-4 ${conversation.pinned ? "fill-amber-300 text-amber-300" : ""}`} />
                   </button>
                   {onDeleteConversation && (
                     <button
@@ -136,6 +137,7 @@ export const ConversationManager: React.FC<ConversationManagerProps> = ({ onSele
                         onDeleteConversation(conversation);
                       }}
                       aria-label={`Delete ${conversation.title}`}
+                      title={`Delete ${conversation.title}`}
                       className="ml-2 rounded p-1 text-gray-500 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -157,8 +159,10 @@ export const ConversationManager: React.FC<ConversationManagerProps> = ({ onSele
                           handleRemoveTag(conversation.id, tag);
                         }}
                         className="hover:text-purple-200"
+                        aria-label={`Remove tag ${tag} from ${conversation.title}`}
+                        title={`Remove tag ${tag} from ${conversation.title}`}
                       >
-                        <X className="h-3 w-3" />
+                          <X aria-hidden="true" className="h-3 w-3" />
                       </button>
                     </div>
                   ))}
@@ -199,7 +203,7 @@ export const ConversationManager: React.FC<ConversationManagerProps> = ({ onSele
                     onClick={() => setEditingConvId(conversation.id)}
                     className="flex items-center gap-1 text-xs text-gray-400 hover:text-purple-400 transition-colors"
                   >
-                    <Plus className="h-3 w-3" />
+                    <Plus aria-hidden="true" className="h-3 w-3" />
                     Add tag
                   </button>
                 )}

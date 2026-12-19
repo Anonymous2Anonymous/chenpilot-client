@@ -36,6 +36,20 @@ function renderAgentMessage(message = agentMessage) {
 beforeEach(() => vi.clearAllMocks());
 
 describe("AgentMessage regenerate", () => {
+  it("keeps response actions named while hiding their decorative icons", () => {
+    renderAgentMessage({ ...agentMessage, replyCount: 2 });
+
+    for (const name of ["Copy response", "Helpful", "Not helpful", "Regenerate response"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+      if (name === "Copy response" || name === "Regenerate response") {
+        expect(button).toHaveAttribute("title", name);
+      }
+    }
+
+    expect(screen.getByRole("button", { name: "2 replies" })).toBeInTheDocument();
+  });
+
   it("dispatches regenerate exactly once", () => {
     const onRegenerate = vi.fn();
     const store = configureStore({ reducer: { chat: chatReducer } });

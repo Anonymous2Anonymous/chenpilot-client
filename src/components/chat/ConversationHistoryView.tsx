@@ -106,7 +106,7 @@ export function ConversationHistoryView({
           Recent Conversations
         </h2>
         <Button onClick={onStartChat} className="inline-flex items-center">
-          <MessageCircle className="h-4 w-4 mr-2" />
+          <MessageCircle aria-hidden="true" className="h-4 w-4 mr-2" />
           New Chat
         </Button>
       </div>

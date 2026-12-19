@@ -457,9 +457,15 @@ export default function AgentMessage({
         <button
           type="button"
           onClick={handleCopy}
+          aria-label={copied ? "Response copied" : "Copy response"}
+          title={copied ? "Response copied" : "Copy response"}
           className="flex items-center space-x-1 text-xs text-gray-400 hover:text-white"
         >
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? (
+            <Check aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
         <button
@@ -471,7 +477,7 @@ export default function AgentMessage({
             message.metadata?.feedback?.rating === "up" ? "text-green-400" : "text-gray-400"
           }`}
         >
-          <ThumbsUp className="h-3.5 w-3.5" />
+          <ThumbsUp aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Helpful</span>
         </button>
         <button
@@ -483,16 +489,18 @@ export default function AgentMessage({
             message.metadata?.feedback?.rating === "down" ? "text-red-400" : "text-gray-400"
           }`}
         >
-          <ThumbsDown className="h-3.5 w-3.5" />
+          <ThumbsDown aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Not helpful</span>
         </button>
         <button
           type="button"
           onClick={onRegenerate}
           disabled={!canRegenerate}
+          aria-label="Regenerate response"
+          title="Regenerate response"
           className="flex items-center space-x-1 text-xs text-gray-400 hover:text-white disabled:opacity-40 disabled:hover:text-gray-400"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
+          <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Regenerate</span>
         </button>
         {onReply && message.replyCount ? (

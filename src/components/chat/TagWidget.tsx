@@ -27,11 +27,13 @@ export const TagWidget: React.FC = () => {
   return (
     <div className="relative">
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center space-x-2 px-3 py-2 text-sm rounded-lg transition-colors text-gray-400 hover:bg-gray-800/50 hover:text-white"
+        aria-label="Manage conversation tags"
         title="Manage conversation tags"
       >
-        <Tag className="h-4 w-4" />
+        <Tag aria-hidden="true" className="h-4 w-4" />
         <span className="hidden sm:inline">Tags</span>
         {currentConversation.tags && currentConversation.tags.length > 0 && (
           <span className="text-xs bg-purple-600/30 text-purple-300 rounded-full px-2">
@@ -54,10 +56,13 @@ export const TagWidget: React.FC = () => {
                   >
                     {tag}
                     <button
+                      type="button"
                       onClick={() => handleRemoveTag(tag)}
                       className="hover:text-purple-200"
+                      aria-label={`Remove tag ${tag}`}
+                      title={`Remove tag ${tag}`}
                     >
-                      <X className="h-3 w-3" />
+                      <X aria-hidden="true" className="h-3 w-3" />
                     </button>
                   </div>
                 ))}
@@ -83,10 +88,13 @@ export const TagWidget: React.FC = () => {
                 }}
               />
               <button
+                type="button"
                 onClick={() => handleAddTag(newTag)}
                 className="bg-purple-600 hover:bg-purple-700 text-white px-2 py-1 rounded text-xs font-medium flex items-center gap-1"
+                aria-label="Add tag"
+                title="Add tag"
               >
-                <Plus className="h-3 w-3" />
+                <Plus aria-hidden="true" className="h-3 w-3" />
               </button>
             </div>
           </div>

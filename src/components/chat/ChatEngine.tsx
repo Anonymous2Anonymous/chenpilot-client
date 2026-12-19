@@ -189,7 +189,6 @@ export default function ChatEngine() {
           </div>
           <button
             type="button"
-            aria-label={isVoiceRecording ? "Stop recording" : inputValue.trim() ? "Send message" : "Start voice recording"}
             onClick={() => {
               if (inputValue.trim()) {
                 void handleSendMessage();
@@ -219,7 +218,13 @@ export default function ChatEngine() {
                   : `Record voice message (max ${maxDurationSeconds}s)`
             }
           >
-            {isVoiceRecording ? <Square className="h-6 w-6" /> : inputValue.trim() ? <Send className="h-6 w-6" /> : <Mic className="h-6 w-6" />}
+            {isVoiceRecording ? (
+              <Square aria-hidden="true" className="h-6 w-6" />
+            ) : inputValue.trim() ? (
+              <Send aria-hidden="true" className="h-6 w-6" />
+            ) : (
+              <Mic aria-hidden="true" className="h-6 w-6" />
+            )}
           </button>
         </div>
       </div>

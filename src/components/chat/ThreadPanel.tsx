@@ -119,7 +119,7 @@ export default function ThreadPanel({ onClose }: ThreadPanelProps) {
       <div className="flex items-center justify-between px-3 py-3 border-b border-gray-800 shrink-0">
         {!collapsed && (
           <div className="flex items-center space-x-2 min-w-0">
-            <MessageSquare className="h-4 w-4 text-purple-400 shrink-0" />
+            <MessageSquare aria-hidden="true" className="h-4 w-4 text-purple-400 shrink-0" />
             <span className="text-sm font-medium text-white truncate">Thread</span>
             {activeThread.replies.length > 0 && (
               <span className="text-xs text-gray-400">
@@ -137,9 +137,9 @@ export default function ThreadPanel({ onClose }: ThreadPanelProps) {
             aria-label={collapsed ? 'Expand thread' : 'Collapse thread'}
           >
             {collapsed ? (
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDown aria-hidden="true" className="h-4 w-4" />
             ) : (
-              <ChevronUp className="h-4 w-4" />
+              <ChevronUp aria-hidden="true" className="h-4 w-4" />
             )}
           </button>
           {!collapsed && (
@@ -149,7 +149,7 @@ export default function ThreadPanel({ onClose }: ThreadPanelProps) {
               title="Close thread"
               aria-label="Close thread"
             >
-              <X className="h-4 w-4" />
+              <X aria-hidden="true" className="h-4 w-4" />
             </button>
           )}
         </div>
@@ -176,7 +176,7 @@ export default function ThreadPanel({ onClose }: ThreadPanelProps) {
           <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
             {activeThread.replies.length === 0 && !activeThread.isTyping && (
               <div className="text-center py-8">
-                <MessageSquare className="h-8 w-8 text-gray-700 mx-auto mb-2" />
+                <MessageSquare aria-hidden="true" className="h-8 w-8 text-gray-700 mx-auto mb-2" />
                 <p className="text-sm text-gray-500">No replies yet</p>
                 <p className="text-xs text-gray-600 mt-1">Be the first to reply</p>
               </div>
@@ -233,7 +233,7 @@ export default function ThreadPanel({ onClose }: ThreadPanelProps) {
                   title="Send reply"
                   aria-label="Send reply"
                 >
-                  <Send className="h-4 w-4" />
+                  <Send aria-hidden="true" className="h-4 w-4" />
                 </button>
               </div>
             </div>
