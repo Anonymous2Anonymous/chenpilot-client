@@ -158,6 +158,15 @@ We use [`axe-core`](https://github.com/dequelabs/axe-core) and [`vitest-axe`](ht
   - **Contacts view:** Contact creation and edit modal form controls, input labeling, and token selector names.
   - **Send view:** `SendPaymentForm` — amount, token type selector, recipient address, and memo type accessible names.
 
+### Icon-Only Contact And Chat Actions
+
+The Contacts page and chat component tests verify accessible names and tooltips for icon-only
+actions, and that decorative icons are hidden from the accessibility tree:
+
+```bash
+pnpm test -- src/app/contacts/page.test.tsx src/components/chat/AgentMessage.test.tsx src/components/chat/ConversationManager.pin.test.tsx src/components/chat/RichMediaPreview.test.tsx src/components/chat/UserMessage.test.tsx
+```
+
 ### Documented Exclusions
 
 - `region`: Excluded in isolated component unit tests because subtrees do not include top-level document landmark tags such as `<header>`, `<main>`, and `<footer>`.

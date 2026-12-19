@@ -154,8 +154,10 @@ export default function VoiceMessagePlayer({
       >
         {/* Play / Pause button */}
         <button
+          type="button"
           onClick={togglePlayback}
           aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
+          title={isPlaying ? 'Pause voice message' : 'Play voice message'}
           className={cn(
             'shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-colors',
             isUser
@@ -164,9 +166,9 @@ export default function VoiceMessagePlayer({
           )}
         >
           {isPlaying ? (
-            <Pause className="h-4 w-4" />
+            <Pause aria-hidden="true" className="h-4 w-4" />
           ) : (
-            <Play className="h-4 w-4 translate-x-0.5" />
+            <Play aria-hidden="true" className="h-4 w-4 translate-x-0.5" />
           )}
         </button>
 
@@ -222,6 +224,7 @@ export default function VoiceMessagePlayer({
         {/* Transcript toggle (only if transcript exists) */}
         {transcript && (
           <button
+            type="button"
             onClick={() => setShowTranscript((v) => !v)}
             aria-label={showTranscript ? 'Hide transcript' : 'Show transcript'}
             title={showTranscript ? 'Hide transcript' : 'Show transcript'}
@@ -232,7 +235,7 @@ export default function VoiceMessagePlayer({
                 : 'text-gray-500 hover:text-gray-300',
             )}
           >
-            <Volume2 className="h-3.5 w-3.5" />
+            <Volume2 aria-hidden="true" className="h-3.5 w-3.5" />
           </button>
         )}
       </div>

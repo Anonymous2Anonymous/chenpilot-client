@@ -104,6 +104,7 @@ export function ChatAttachmentReview({ onConfirm }: ChatAttachmentReviewProps) {
                 <button
                   type="button"
                   aria-label={`Remove ${file.name}`}
+                  title={`Remove ${file.name}`}
                   onClick={() => setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))}
                   className="shrink-0 p-1 text-gray-400 hover:text-white"
                 >

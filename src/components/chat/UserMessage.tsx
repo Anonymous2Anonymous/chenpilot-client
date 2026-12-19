@@ -125,7 +125,7 @@ export default function UserMessage({
       >
         {isPending && (
           <div role="status" className="absolute -left-8 top-4 flex items-center gap-1 text-xs text-yellow-400">
-            <Clock className="h-3 w-3 animate-spin" />
+            <Clock aria-hidden="true" className="h-3 w-3 animate-spin" />
             <span>Sending...</span>
           </div>
         )}
@@ -167,17 +167,19 @@ export default function UserMessage({
                 type="button"
                 onClick={handleSaveEdit}
                 className="p-1 text-green-400 hover:text-green-300 transition-colors"
+                aria-label="Save changes"
                 title="Save changes"
               >
-                <CheckIcon className="h-4 w-4" />
+                <CheckIcon aria-hidden="true" className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={handleCancelEdit}
                 className="p-1 text-red-400 hover:text-red-300 transition-colors"
-                title="Cancel"
+                aria-label="Cancel editing message"
+                title="Cancel editing message"
               >
-                <X className="h-4 w-4" />
+                <X aria-hidden="true" className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -212,9 +214,9 @@ export default function UserMessage({
               aria-label="Copy message"
             >
               {copied ? (
-                <Check className="h-4 w-4 text-green-400" />
+                <Check aria-hidden="true" className="h-4 w-4 text-green-400" />
               ) : (
-                <Copy className="h-4 w-4" />
+                <Copy aria-hidden="true" className="h-4 w-4" />
               )}
             </button>
             {onEdit && !isVoice && (
@@ -228,7 +230,7 @@ export default function UserMessage({
                 title="Edit message"
                 aria-label="Edit message"
               >
-                <Edit2 className="h-4 w-4" />
+                <Edit2 aria-hidden="true" className="h-4 w-4" />
               </button>
             )}
             {onReply && (
@@ -239,7 +241,7 @@ export default function UserMessage({
                 title="Reply in thread"
                 aria-label="Reply in thread"
               >
-                <MessageSquare className="h-4 w-4" />
+                <MessageSquare aria-hidden="true" className="h-4 w-4" />
               </button>
             )}
           </div>
