@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Send, Mic, Square, Sun } from "lucide-react";
+import { Send, Mic, Square, Sun, Info } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAppDispatch, useAppSelector } from "@/store";
 import {
@@ -25,6 +25,17 @@ import { OfflineIndicator } from "@/components/chat/OfflineIndicator";
 import { TagWidget } from "@/components/chat/TagWidget";
 import { ResponseComparison } from "@/components/chat/ResponseComparison";
 import { ResponseStyleControl } from "@/components/chat/ResponseStyleControl";
+import { ConversationDetailsPanel } from "@/components/chat/ConversationDetailsPanel";
+import {
+  buildActivityTimeline,
+  resolveParticipants,
+  withoutConversationEvents,
+} from "@/utils/conversationDetails";
+import {
+  getConversationNotificationLevel,
+  setConversationNotificationLevel,
+  type ConversationNotificationLevel,
+} from "@/utils/conversationNotifications";
 import { toggleComparisonSelection } from "@/utils/responseComparison";
 import {
   DEFAULT_RESPONSE_STYLE,
@@ -65,6 +76,11 @@ export default function ChatEngine() {
   // Response style for the open conversation (#676)
   const conversationId = currentConversation?.id ?? null;
   const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(DEFAULT_RESPONSE_STYLE);
+  // Conversation details: participants (#671), activity (#672), notification level (#670)
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [notificationLevel, setNotificationLevelState] = useState<ConversationNotificationLevel>("default");
+  // System events (renames, membership changes) go to the activity timeline, not the transcript (#672)
+  const transcriptMessages = withoutConversationEvents(messages);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -96,6 +112,8 @@ export default function ChatEngine() {
   // Each conversation keeps its own style and comparison selection
   useEffect(() => {
     setResponseStyleState(getResponseStyle(conversationId));
+    setNotificationLevelState(getConversationNotificationLevel(conversationId));
+    setDetailsOpen(false);
     setComparisonIds([]);
     setComparisonOpen(false);
   }, [conversationId]);
@@ -103,6 +121,11 @@ export default function ChatEngine() {
   const handleResponseStyleChange = (style: ResponseStyle) => {
     setResponseStyleState(style);
     if (conversationId) persistResponseStyle(conversationId, style);
+  };
+
+  const handleNotificationLevelChange = (level: ConversationNotificationLevel) => {
+    setNotificationLevelState(level);
+    if (conversationId) setConversationNotificationLevel(conversationId, level);
   };
 
   const handleToggleCompare = (messageId: string) => {
@@ -281,6 +304,20 @@ export default function ChatEngine() {
             {conversationId && (
               <ResponseStyleControl value={responseStyle} onChange={handleResponseStyleChange} />
             )}
+            {conversationId && (
+              <button
+                type="button"
+                aria-expanded={detailsOpen}
+                aria-label="Conversation details"
+                onClick={() => setDetailsOpen((open) => !open)}
+                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 ${
+                  detailsOpen ? "bg-purple-600/20 text-purple-200" : "text-gray-400 hover:text-white"
+                }`}
+              >
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Details{notificationLevel === "muted" ? " · Muted" : notificationLevel === "priority" ? " · Priority" : ""}</span>
+              </button>
+            )}
             {isVoiceSupported && !isVoiceRecording && !isVoicePreview && (
               <span className="text-xs text-gray-500" data-testid="voice-duration-hint">
                 Voice messages up to {maxDurationSeconds}s
@@ -335,7 +372,20 @@ export default function ChatEngine() {
     <div className="h-full flex flex-col bg-[#0F0F23] text-white overflow-hidden relative">
       <OfflineIndicator />
       <div className="flex-1 overflow-y-auto">
-        {messages.length === 0 ? (
+        {detailsOpen && currentConversation && (
+          <div className="mx-auto max-w-4xl px-4 pt-4">
+            <ConversationDetailsPanel
+              title={currentConversation.title || "New Chat"}
+              participants={resolveParticipants(currentConversation, user)}
+              activity={buildActivityTimeline(currentConversation, messages)}
+              currentUserId={user?.id}
+              notificationLevel={notificationLevel}
+              onNotificationLevelChange={handleNotificationLevelChange}
+              onClose={() => setDetailsOpen(false)}
+            />
+          </div>
+        )}
+        {transcriptMessages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center p-8">
             <div className="text-center mb-8">
               <div className="flex items-center justify-center mb-4">
@@ -350,7 +400,7 @@ export default function ChatEngine() {
           </div>
         ) : (
           <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-            {messages.map((message) => (
+            {transcriptMessages.map((message) => (
               <div key={message.id} className={`flex ${message.type === "user" ? "justify-end" : "justify-start"}`}>
                 {message.type === "user" ? (
                   <UserMessage message={message} onCopy={copyToClipboard} onEdit={handleEditMessage} />
@@ -440,7 +490,7 @@ export default function ChatEngine() {
         }}
       />
 
-      {messages.length > 0 && (
+      {transcriptMessages.length > 0 && (
         <div className="relative z-10 border-t border-gray-800/50 bg-[#0F0F23]/80 backdrop-blur-xl">
           {renderInput(true)}
         </div>

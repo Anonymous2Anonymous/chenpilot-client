@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ChatAttachmentReview,
   MAX_CHAT_ATTACHMENT_SIZE,
+  describeAttachmentType,
 } from './ChatAttachmentReview';
 
 describe('ChatAttachmentReview', () => {
@@ -44,5 +45,30 @@ describe('ChatAttachmentReview', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('10 MB per-file limit');
     expect(screen.queryByRole('button', { name: 'Confirm and send attachments' })).not.toBeInTheDocument();
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('shows each file type and a draft summary, and can clear the draft (#669)', () => {
+    const onConfirm = vi.fn();
+    render(<ChatAttachmentReview onConfirm={onConfirm} />);
+
+    const pdf = new File(['%PDF'], 'report.pdf', { type: 'application/pdf' });
+    const image = new File(['png'], 'chart.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Choose chat attachments'), {
+      target: { files: [pdf, image] },
+    });
+
+    expect(screen.getByText('PDF document')).toBeInTheDocument();
+    expect(screen.getByText('PNG image')).toBeInTheDocument();
+    expect(screen.getByTestId('attachment-summary')).toHaveTextContent('2 of 5 files');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove all' }));
+    expect(screen.queryByText('report.pdf')).not.toBeInTheDocument();
+    expect(screen.queryByText('chart.png')).not.toBeInTheDocument();
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the extension for unknown types', () => {
+    expect(describeAttachmentType({ name: 'data.xyz', type: '' })).toBe('XYZ file');
+    expect(describeAttachmentType({ name: 'README', type: '' })).toBe('Unknown type');
   });
 });
