@@ -30,4 +30,9 @@ describe('DeleteConversationDialog (#269)', () => {
     render(<DeleteConversationDialog conversation={null} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.queryByText('Delete conversation?')).not.toBeInTheDocument();
   });
+
+  it('states how long the conversation stays recoverable (#673)', () => {
+    render(<DeleteConversationDialog conversation={{ id: 'c1', title: 'Swaps' }} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByText(/restore it from Recently deleted for 7 days/)).toBeInTheDocument();
+  });
 });

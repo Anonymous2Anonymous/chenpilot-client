@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import { ChatMessage } from "@/types";
-import { Copy, Check, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Copy, Check, Columns2, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import ExecutionTrace from "./ExecutionTrace";
 import { useAppDispatch } from "@/store";
@@ -14,6 +14,7 @@ import { setMessageFeedback } from "@/store/slices/chatSlice";
 import { submitFeedback } from "@/services/feedbackService";
 import type { MessageFeedback } from "@/types";
 import { MessageTranslation } from "./MessageTranslation";
+import { SourceReferences } from "./SourceReferences";
 
 type DataRecord = Record<string, unknown>;
 
@@ -108,6 +109,10 @@ interface AgentMessageProps {
   onReply?: (messageId: string) => void;
   onRegenerate?: () => void;
   canRegenerate?: boolean;
+  /** Whether this response is selected for side-by-side comparison (#675). */
+  selectedForComparison?: boolean;
+  /** Toggle selection for comparison; the Compare action is hidden when omitted (#675). */
+  onToggleCompare?: (messageId: string) => void;
 }
 
 export default function AgentMessage({
@@ -116,6 +121,8 @@ export default function AgentMessage({
   onReply,
   onRegenerate,
   canRegenerate = false,
+  selectedForComparison = false,
+  onToggleCompare,
 }: AgentMessageProps) {
   const [copied, setCopied] = useState(false);
   const [showFeedbackComment, setShowFeedbackComment] = useState(false);
@@ -449,6 +456,9 @@ export default function AgentMessage({
         <ExecutionTrace trace={message.metadata.executionTrace} />
       )}
 
+      {/* Backend-provided citations (#674) */}
+      <SourceReferences sources={message.metadata?.sources} />
+
       {message.metadata?.status === "cancelled" && (
         <p className="mt-2 text-xs text-amber-400">cancelled</p>
       )}
@@ -495,6 +505,20 @@ export default function AgentMessage({
           <RefreshCw className="h-3.5 w-3.5" />
           <span>Regenerate</span>
         </button>
+        {onToggleCompare && (
+          <button
+            type="button"
+            aria-pressed={selectedForComparison}
+            aria-label={selectedForComparison ? "Remove from comparison" : "Select to compare"}
+            onClick={() => onToggleCompare(message.id)}
+            className={`flex items-center space-x-1 text-xs hover:text-white ${
+              selectedForComparison ? "text-purple-300" : "text-gray-400"
+            }`}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+            <span>{selectedForComparison ? "Selected" : "Compare"}</span>
+          </button>
+        )}
         {onReply && message.replyCount ? (
           <button
             type="button"

@@ -409,6 +409,20 @@ export interface MessageFeedback {
 /** Identifies who sent a chat message. */
 export type ChatMessageRole = "user" | "agent" | "system";
 
+/**
+ * A citation attached to an agent answer (#674). `url` is only set when it passed the safe link
+ * policy; otherwise the source is shown as unavailable instead of as a link.
+ */
+export interface SourceReference {
+  id: string;
+  title: string;
+  url: string | null;
+  snippet?: string;
+  status: "available" | "unavailable";
+  /** Why an unavailable source cannot be opened, when known. */
+  unavailableReason?: string;
+}
+
 export interface ChatMessage {
   id: string;
   type: ChatMessageRole;
@@ -452,6 +466,8 @@ export interface ChatMessage {
     errorKind?: "timeout" | "network" | "server" | "invalid_query" | "unauthenticated" | "unknown";
     /** Client request id / idempotency key of the query this reply belongs to (#274, #262). */
     requestId?: string;
+    /** Backend-provided citations for this reply, already validated (#674). */
+    sources?: SourceReference[];
     /** Whether a retry action is offered for this failed reply (#262). */
     retryable?: boolean;
     /** Original prompt, preserved so a retry resends exactly what the user typed (#262). */

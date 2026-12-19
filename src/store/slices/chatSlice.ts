@@ -4,6 +4,16 @@ import { ChatMessage, Conversation, MessageFeedback } from "@/types";
 import { AgentQueryResponse } from "@/types/agent";
 import apiService from "@/services/api";
 import { VOICE_MESSAGE } from "@/constants";
+import {
+  CONVERSATION_DELETED,
+  cancelConversationRequests,
+  isConversationDeleted,
+  trackConversationRequest,
+  unmarkConversationDeleted,
+} from "@/store/conversationRequests";
+import { stashDeletedConversation, takeRecentlyDeleted } from "@/utils/recentlyDeleted";
+import { normalizeSourceReferences } from "@/utils/sourceReferences";
+import { getResponseStyle, toResponseStyleRequest } from "@/utils/responseStyle";
 
 // ─── Voice message payload ────────────────────────────────────────────────────
 export interface SendVoiceMessagePayload {
@@ -310,10 +320,39 @@ export const loadOlderHistory = createAsyncThunk(
  */
 export const deleteConversation = createAsyncThunk(
   "chat/deleteConversation",
-  async (conversationId: string, { dispatch }) => {
+  async (conversationId: string, { dispatch, getState }) => {
     const cancelled = cancelConversationRequests(conversationId);
+    // Keep a time-bounded snapshot so the conversation can be restored (#673)
+    const chat = (getState() as { chat: ChatState }).chat;
+    const conversation = chat.conversations.find((conv) => conv.id === conversationId)
+      ?? (chat.currentConversation?.id === conversationId ? chat.currentConversation : null);
+    if (conversation) {
+      // The open conversation's live messages are the freshest copy
+      const messages = chat.currentConversation?.id === conversationId
+        ? chat.messages
+        : chat.chatHistory[conversationId] ?? conversation.messages ?? [];
+      stashDeletedConversation(conversation, messages);
+    }
     dispatch(chatSlice.actions.deleteConversationLocally(conversationId));
-    return { conversationId, cancelled };
+    return { conversationId, cancelled, recoverable: Boolean(conversation) };
+  },
+);
+
+/**
+ * Restore a conversation removed within the retention window (#673). Requests that were in
+ * flight when it was deleted stay cancelled; new messages in it are accepted again.
+ */
+export const restoreConversation = createAsyncThunk(
+  "chat/restoreConversation",
+  async (conversationId: string, { dispatch, rejectWithValue }) => {
+    const entry = takeRecentlyDeleted(conversationId);
+    if (!entry) return rejectWithValue("This conversation can no longer be restored.");
+    unmarkConversationDeleted(conversationId);
+    dispatch(chatSlice.actions.restoreConversationLocally({
+      conversation: entry.conversation,
+      messages: entry.messages,
+    }));
+    return entry.conversation;
   },
 );
 
@@ -455,7 +494,13 @@ export const sendMessage = createAsyncThunk(
       let response: AgentQueryResponse;
       try {
         response = await apiService.queryAgent(
-          { userId, query, clientRequestId },
+          {
+            userId,
+            query,
+            clientRequestId,
+            // Per-conversation response style; omitted when it is the default (#676)
+            responseStyle: toResponseStyleRequest(getResponseStyle(conversation.id)),
+          },
           {
             signal: tracked.signal,
             // Partial text is streamed into `streamingResponse` when the backend supports it (#261)
@@ -552,6 +597,8 @@ export const sendMessage = createAsyncThunk(
                 stateChanging: response.result.stateChanging,
               }),
           executionTrace: response.result.executionTrace,
+          // Backend citations, validated before they are stored or rendered (#674)
+          sources: normalizeSourceReferences(response.result.sources ?? response.result.citations),
           serverTimestamp: serverTimestamp,
           // Store raw structured data in metadata if it was JSON
           rawData: typeof content !== "string" ? content : undefined,
@@ -596,7 +643,11 @@ export const regenerateLastResponse = createAsyncThunk(
     }
     try {
       const response = await apiService.queryAgent(
-        { userId, query: String(precedingUser.content) },
+        {
+          userId,
+          query: String(precedingUser.content),
+          responseStyle: toResponseStyleRequest(getResponseStyle(state.chat.currentConversation?.id)),
+        },
         { signal },
       );
       return {
@@ -1023,6 +1074,35 @@ const chatSlice = createSlice({
           state.error = conversationsError || chatHistoryError;
         } else {
           state.error = null;
+        }
+      }
+    },
+    restoreConversationLocally: (
+      state,
+      action: PayloadAction<{ conversation: Conversation; messages: ChatMessage[] }>,
+    ) => {
+      const { conversation, messages } = action.payload;
+      state.conversations = [
+        conversation,
+        ...state.conversations.filter((conv) => conv.id !== conversation.id),
+      ];
+      state.chatHistory[conversation.id] = messages;
+      if (typeof window !== "undefined") {
+        try {
+          const rawConvs = JSON.parse(localStorage.getItem("conversations") || "[]");
+          const stored: Conversation[] = Array.isArray(rawConvs) ? rawConvs : [];
+          localStorage.setItem(
+            "conversations",
+            JSON.stringify([conversation, ...stored.filter((conv) => conv.id !== conversation.id)]),
+          );
+          const rawHistory = JSON.parse(localStorage.getItem("chat_history") || "{}");
+          const history = typeof rawHistory === "object" && rawHistory !== null && !Array.isArray(rawHistory)
+            ? rawHistory
+            : {};
+          history[conversation.id] = messages;
+          localStorage.setItem("chat_history", JSON.stringify(history));
+        } catch {
+          logger.warn("[restoreConversationLocally] Could not persist the restored conversation.");
         }
       }
     },
@@ -1597,6 +1677,10 @@ const chatSlice = createSlice({
               success: action.payload.response.result.success,
               error: action.payload.response.result.error,
               executionTrace: action.payload.response.result.executionTrace,
+              // A regenerated answer replaces the old citations (#674)
+              sources: normalizeSourceReferences(
+                action.payload.response.result.sources ?? action.payload.response.result.citations,
+              ),
             },
           };
         }
@@ -1665,6 +1749,7 @@ export const {
   saveConversationLocally,
   loadConversationsLocally,
   deleteConversationLocally,
+  restoreConversationLocally,
   addTag,
   removeTag,
   setSelectedTags,

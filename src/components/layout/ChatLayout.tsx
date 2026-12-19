@@ -9,8 +9,15 @@ import {
   loadChatHistory,
   loadConversationsLocally,
 deleteConversation,
+  restoreConversation,
   setCurrentConversation,
 } from "@/store/slices/chatSlice";
+import { RecentlyDeletedConversations } from "@/components/chat/RecentlyDeletedConversations";
+import {
+  listRecentlyDeleted,
+  purgeRecentlyDeleted,
+  type RecentlyDeletedConversation,
+} from "@/utils/recentlyDeleted";
 import { ConversationManager } from "@/components/chat/ConversationManager";
 import { ConversationExportMenu } from "@/components/chat/ConversationExportMenu";
 import { DeleteConversationDialog } from "@/components/chat/DeleteConversationDialog";
@@ -36,6 +43,12 @@ export function ChatLayout({ children }: ChatLayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // Conversation awaiting delete confirmation (#269)
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
+  // Conversations that can still be restored (#673)
+  const [recentlyDeleted, setRecentlyDeleted] = useState<RecentlyDeletedConversation[]>([]);
+  const refreshRecentlyDeleted = React.useCallback(() => setRecentlyDeleted(listRecentlyDeleted()), []);
+  useEffect(() => {
+    refreshRecentlyDeleted();
+  }, [refreshRecentlyDeleted]);
 
   // Prevent background scroll and horizontal overflow when mobile sidebar drawer is open
   useEffect(() => {
@@ -158,8 +171,43 @@ const confirmDeleteChat = async (conversationId: string) => {
   const wasOpen = currentConversation?.id === conversationId;
   setPendingDelete(null);
   await dispatch(deleteConversation(conversationId));
-  toast.success("Chat deleted");
+  refreshRecentlyDeleted();
+  toast.success(
+    (t) => (
+      <span className="flex items-center gap-3">
+        Chat deleted
+        <button
+          type="button"
+          className="text-sm font-medium text-purple-600 underline"
+          onClick={() => {
+            toast.dismiss(t.id);
+            void handleRestoreChat(conversationId);
+          }}
+        >
+          Undo
+        </button>
+      </span>
+    ),
+    { duration: 8000 },
+  );
   if (wasOpen) router.push("/chat");
+};
+
+// Restore a conversation removed within the retention window (#673)
+const handleRestoreChat = async (conversationId: string) => {
+  try {
+    await dispatch(restoreConversation(conversationId)).unwrap();
+    toast.success("Chat restored");
+  } catch (error: unknown) {
+    toast.error(typeof error === "string" ? error : "This conversation can no longer be restored.");
+  } finally {
+    refreshRecentlyDeleted();
+  }
+};
+
+const handlePurgeChat = (conversationId: string) => {
+  purgeRecentlyDeleted(conversationId);
+  refreshRecentlyDeleted();
 };
   const handleNavigation = (href: string) => {
     router.push(href);
@@ -403,6 +451,13 @@ const confirmDeleteChat = async (conversationId: string) => {
                   router.push(`/chat/${encodeURIComponent(conv.id)}`);
                   setSidebarOpen(false);
                 }}
+              />
+            )}
+            {!sidebarCollapsed && (
+              <RecentlyDeletedConversations
+                entries={recentlyDeleted}
+                onRestore={(id) => void handleRestoreChat(id)}
+                onPurge={handlePurgeChat}
               />
             )}
             {sidebarCollapsed && (

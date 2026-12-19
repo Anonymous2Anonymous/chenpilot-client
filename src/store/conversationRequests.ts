@@ -59,6 +59,14 @@ export function isConversationDeleted(conversationId: string | null | undefined)
   return Boolean(conversationId && deleted.has(conversationId));
 }
 
+/**
+ * A deleted conversation was restored (#673): new requests for it must no longer be dropped.
+ * Requests cancelled by the delete stay cancelled; they are not resumed.
+ */
+export function unmarkConversationDeleted(conversationId: string): void {
+  deleted.delete(conversationId);
+}
+
 /** Test helper. */
 export function resetConversationRequests(): void {
   active.clear();
