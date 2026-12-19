@@ -520,6 +520,42 @@ export interface Conversation {
   tags?: string[];
   pinned?: boolean;
   pinnedAt?: string;
+  /** People and agents in the conversation, when the backend provides them (#671). */
+  participants?: ConversationParticipant[];
+  /** System events such as renames and membership changes (#672). */
+  activity?: ConversationActivityEvent[];
+}
+
+/** Role of a conversation participant (#671). Unknown backend roles fall back to `member`. */
+export type ConversationParticipantRole = "owner" | "admin" | "member" | "viewer" | "agent";
+
+export interface ConversationParticipant {
+  id: string;
+  displayName: string;
+  role: ConversationParticipantRole;
+  joinedAt?: string;
+}
+
+/** Kind of system event shown in the activity timeline (#672). */
+export type ConversationActivityKind =
+  | "created"
+  | "renamed"
+  | "participant_added"
+  | "participant_removed"
+  | "role_changed";
+
+export interface ConversationActivityEvent {
+  id: string;
+  kind: ConversationActivityKind;
+  timestamp: string;
+  /** Who made the change, when known. */
+  actorName?: string;
+  /** Who the change applies to (membership and role events). */
+  subjectName?: string;
+  /** Previous value: old title or old role. */
+  from?: string;
+  /** New value: new title or new role. */
+  to?: string;
 }
 
 export interface ConversationTag {
