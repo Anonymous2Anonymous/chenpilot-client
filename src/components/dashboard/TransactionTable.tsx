@@ -820,7 +820,7 @@ export default function TransactionTable({
                   </td>
                   <td className="py-3 px-4 text-right">
                     <a
-                      href={`https://stellar.expert/explorer/public/tx/${tx.hash}`}
+                      href={getTransactionExplorerUrl(tx.hash)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 transition-colors text-xs text-blue-400 hover:text-blue-300"
