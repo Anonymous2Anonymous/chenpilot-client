@@ -4,6 +4,7 @@ import {
   hasActiveRequests,
   isConversationDeleted,
   resetConversationRequests,
+  unmarkConversationDeleted,
   trackConversationRequest,
 } from '../conversationRequests';
 
@@ -37,5 +38,11 @@ describe('conversation request registry (#269)', () => {
   it('handles empty ids', () => {
     expect(isConversationDeleted(null)).toBe(false);
     expect(isConversationDeleted(undefined)).toBe(false);
+  });
+
+  it('accepts responses again once a deleted conversation is restored (#673)', () => {
+    cancelConversationRequests('c1');
+    unmarkConversationDeleted('c1');
+    expect(isConversationDeleted('c1')).toBe(false);
   });
 });

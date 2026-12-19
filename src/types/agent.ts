@@ -8,6 +8,17 @@ export interface AgentQueryRequest {
    * backend can deduplicate it (idempotency key) and answer `GET /query/:clientRequestId/status`.
    */
   clientRequestId?: string;
+  /**
+   * Per-conversation response style (#676). Omitted when every option is the default, so
+   * backends that do not support it see the same request as before.
+   */
+  responseStyle?: ResponseStyleRequest;
+}
+
+/** Bounded response-style options sent with a query (#676). */
+export interface ResponseStyleRequest {
+  length?: 'concise' | 'detailed';
+  format?: 'bullets' | 'prose';
 }
 
 /**
@@ -62,6 +73,12 @@ export interface AgentQueryResponse {
     };
     /** True when the query looked like a state-changing action (transfer, swap, ...). */
     stateChanging?: boolean;
+    /**
+     * Citations for supported answers (#674). Untrusted: validated by
+     * `normalizeSourceReferences` before display. `citations` is accepted as an alias.
+     */
+    sources?: unknown;
+    citations?: unknown;
     transactionHash?: string;
     metadata?: {
       type?: 'defi' | 'wallet' | 'contact' | 'general';

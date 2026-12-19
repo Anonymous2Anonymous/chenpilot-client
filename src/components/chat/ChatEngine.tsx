@@ -20,6 +20,15 @@ import AgentMessage from "@/components/chat/AgentMessage";
 import UserMessage from "@/components/chat/UserMessage";
 import { OfflineIndicator } from "@/components/chat/OfflineIndicator";
 import { TagWidget } from "@/components/chat/TagWidget";
+import { ResponseComparison } from "@/components/chat/ResponseComparison";
+import { ResponseStyleControl } from "@/components/chat/ResponseStyleControl";
+import { toggleComparisonSelection } from "@/utils/responseComparison";
+import {
+  DEFAULT_RESPONSE_STYLE,
+  getResponseStyle,
+  setResponseStyle as persistResponseStyle,
+  type ResponseStyle,
+} from "@/utils/responseStyle";
 import { ChatDraftComposer } from "@/components/chat/ChatDraftComposer";
 import type { ChatMessage } from "@/types";
 
@@ -40,6 +49,12 @@ export default function ChatEngine() {
 
   const [inputValue, setInputValue] = useState("");
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
+  // Agent responses picked for side-by-side comparison (#675)
+  const [comparisonIds, setComparisonIds] = useState<string[]>([]);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
+  // Response style for the open conversation (#676)
+  const conversationId = currentConversation?.id ?? null;
+  const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(DEFAULT_RESPONSE_STYLE);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -67,6 +82,26 @@ export default function ChatEngine() {
   useEffect(() => {
     void processQueue();
   }, [processQueue]);
+
+  // Each conversation keeps its own style and comparison selection
+  useEffect(() => {
+    setResponseStyleState(getResponseStyle(conversationId));
+    setComparisonIds([]);
+    setComparisonOpen(false);
+  }, [conversationId]);
+
+  const handleResponseStyleChange = (style: ResponseStyle) => {
+    setResponseStyleState(style);
+    if (conversationId) persistResponseStyle(conversationId, style);
+  };
+
+  const handleToggleCompare = (messageId: string) => {
+    setComparisonIds((selected) => toggleComparisonSelection(selected, messageId));
+  };
+
+  const comparedResponses = comparisonIds
+    .map((id) => messages.find((message) => message.id === id))
+    .filter((message): message is ChatMessage => Boolean(message));
 
   const handleSendMessage = async () => {
     const trimmed = inputValue.trim();
@@ -181,6 +216,9 @@ export default function ChatEngine() {
           <div className="flex items-center space-x-3">
             <AgentToolsMenu selectedTool={selectedTool} onSelect={setSelectedTool} />
             <TagWidget />
+            {conversationId && (
+              <ResponseStyleControl value={responseStyle} onChange={handleResponseStyleChange} />
+            )}
             {isVoiceSupported && !isVoiceRecording && !isVoicePreview && (
               <span className="text-xs text-gray-500" data-testid="voice-duration-hint">
                 Voice messages up to {maxDurationSeconds}s
@@ -251,11 +289,40 @@ export default function ChatEngine() {
                   <UserMessage message={message} onCopy={copyToClipboard} onEdit={handleEditMessage} />
                 ) : (
                   <div className="max-w-2xl w-full">
-                    <AgentMessage message={message} onCopy={copyToClipboard} />
+                    <AgentMessage
+                      message={message}
+                      onCopy={copyToClipboard}
+                      selectedForComparison={comparisonIds.includes(message.id)}
+                      onToggleCompare={handleToggleCompare}
+                    />
                   </div>
                 )}
               </div>
             ))}
+
+            {comparisonIds.length > 0 && (
+              <div
+                role="status"
+                className="sticky top-2 z-10 mx-auto flex w-fit items-center gap-3 rounded-full border border-purple-500/30 bg-gray-900/90 px-4 py-2 text-xs text-gray-200"
+              >
+                <span>
+                  {comparedResponses.length === 2
+                    ? "2 responses selected"
+                    : "Select one more response to compare"}
+                </span>
+                <button
+                  type="button"
+                  disabled={comparedResponses.length !== 2}
+                  onClick={() => setComparisonOpen(true)}
+                  className="font-medium text-purple-300 hover:text-purple-200 disabled:opacity-40"
+                >
+                  Compare
+                </button>
+                <button type="button" onClick={() => setComparisonIds([])} className="text-gray-400 hover:text-white">
+                  Clear
+                </button>
+              </div>
+            )}
 
             {isTyping && (
               <div className="flex justify-start">
@@ -275,6 +342,19 @@ export default function ChatEngine() {
           </div>
         )}
       </div>
+
+      <ResponseComparison
+        responses={
+          comparisonOpen && comparedResponses.length === 2
+            ? [comparedResponses[0], comparedResponses[1]]
+            : null
+        }
+        onClose={() => setComparisonOpen(false)}
+        onClearSelection={() => {
+          setComparisonOpen(false);
+          setComparisonIds([]);
+        }}
+      />
 
       {messages.length > 0 && (
         <div className="relative z-10 border-t border-gray-800/50 bg-[#0F0F23]/80 backdrop-blur-xl">
