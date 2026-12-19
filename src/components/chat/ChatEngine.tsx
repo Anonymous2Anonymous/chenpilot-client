@@ -10,6 +10,9 @@ import {
   queueMessage,
   sendMessage,
   updateMessage,
+  regenerateLastResponse,
+  continueResponse,
+  setActiveResponseVersion,
 } from "@/store/slices/chatSlice";
 import { useOfflineQueue } from "@/hooks/useOfflineQueue";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
@@ -29,7 +32,9 @@ import {
   setResponseStyle as persistResponseStyle,
   type ResponseStyle,
 } from "@/utils/responseStyle";
-import { ChatDraftComposer } from "@/components/chat/ChatDraftComposer";
+import { ToolActivitySummary } from "@/components/chat/ToolActivitySummary";
+import { ActionConfirmationDialog, type PendingAgentAction } from "@/components/chat/ActionConfirmationDialog";
+import { detectConsequentialActions } from "@/utils/actionConfirmation";
 import type { ChatMessage } from "@/types";
 
 export default function ChatEngine() {
@@ -45,7 +50,12 @@ export default function ChatEngine() {
     pendingMessages,
     streamingResponse,
     currentConversation,
+    toolActivity,
+    continuingMessageId,
   } = useAppSelector((state) => state.chat);
+  const isBusy = isChatLoading || isTyping;
+  // Request waiting for the user's review before it is sent (#680)
+  const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
 
   const [inputValue, setInputValue] = useState("");
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
@@ -103,13 +113,22 @@ export default function ChatEngine() {
     .map((id) => messages.find((message) => message.id === id))
     .filter((message): message is ChatMessage => Boolean(message));
 
-  const handleSendMessage = async () => {
+  const handleSendMessage = async (actionConfirmed = false) => {
     const trimmed = inputValue.trim();
     if (!trimmed || isChatLoading || isTyping) {
       return;
     }
 
     const messageText = selectedTool ? `[Using ${selectedTool} tool] ${trimmed}` : trimmed;
+
+    // Requests that may change account or app state are reviewed first; the input is kept (#680)
+    if (!actionConfirmed) {
+      const actions = detectConsequentialActions(messageText);
+      if (actions.length > 0) {
+        setPendingAction({ request: messageText, actions, kind: "send" });
+        return;
+      }
+    }
     setInputValue("");
 
     try {
@@ -129,11 +148,54 @@ export default function ChatEngine() {
         return;
       }
 
-      await dispatch(sendMessage(messageText)).unwrap();
+      await dispatch(
+        sendMessage(actionConfirmed ? { query: messageText, actionConfirmed: true } : messageText),
+      ).unwrap();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "Failed to send message";
       toast.error(message);
     }
+  };
+
+  // Regenerate the latest reply; a state-changing prompt is reviewed again first (#680)
+  const latestAgentId = [...messages].reverse().find((message) => message.type === "agent")?.id ?? null;
+  const handleRegenerate = () => {
+    if (isBusy || !latestAgentId) return;
+    const agentIndex = messages.findIndex((message) => message.id === latestAgentId);
+    const prompt = [...messages.slice(0, agentIndex)].reverse().find((message) => message.type === "user");
+    const actions = prompt ? detectConsequentialActions(String(prompt.content)) : [];
+    if (prompt && actions.length > 0) {
+      setPendingAction({ request: String(prompt.content), actions, kind: "regenerate" });
+      return;
+    }
+    void dispatch(regenerateLastResponse());
+  };
+
+  const handleConfirmAction = () => {
+    const pending = pendingAction;
+    setPendingAction(null);
+    if (!pending) return;
+    if (pending.kind === "regenerate") {
+      void dispatch(regenerateLastResponse({ actionConfirmed: true }));
+    } else {
+      void handleSendMessage(true);
+    }
+  };
+
+  // Continue a reply the backend reported as truncated, without resending the prompt (#677)
+  const handleContinue = (messageId: string) => {
+    void dispatch(continueResponse(messageId))
+      .unwrap()
+      .catch((error: unknown) => {
+        // Skipped because another request is running, or nothing to continue: no error to show
+        if ((error as { name?: string })?.name === "ConditionError") return;
+        if (typeof error === "string" && ["not continuable", "ABORT_ERR"].includes(error)) return;
+        toast.error(typeof error === "string" ? error : "Could not continue the response");
+      });
+  };
+
+  const handleSelectVersion = (messageId: string, index: number) => {
+    dispatch(setActiveResponseVersion({ messageId, index }));
   };
 
   const handleEditMessage = (messageId: string, newContent: string) => {
@@ -299,6 +361,12 @@ export default function ChatEngine() {
                       onCopy={copyToClipboard}
                       selectedForComparison={comparisonIds.includes(message.id)}
                       onToggleCompare={handleToggleCompare}
+                      onRegenerate={handleRegenerate}
+                      canRegenerate={message.id === latestAgentId && !isBusy}
+                      onContinue={handleContinue}
+                      isContinuing={continuingMessageId === message.id}
+                      isBusy={isBusy}
+                      onSelectVersion={handleSelectVersion}
                     />
                   </div>
                 )}
@@ -340,6 +408,8 @@ export default function ChatEngine() {
                     </div>
                     <span className="text-sm text-gray-400">ChenPilot is thinking...</span>
                   </div>
+                  {/* Supported tool categories only; no tool names or payloads (#679) */}
+                  <ToolActivitySummary items={toolActivity?.items ?? []} reducedMotion={prefersReducedMotion} />
                 </div>
               </div>
             )}
@@ -347,6 +417,15 @@ export default function ChatEngine() {
           </div>
         )}
       </div>
+
+      <ActionConfirmationDialog
+        pending={pendingAction}
+        onConfirm={handleConfirmAction}
+        onCancel={() => {
+          setPendingAction(null);
+          inputRef.current?.focus();
+        }}
+      />
 
       <ResponseComparison
         responses={

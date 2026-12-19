@@ -15,6 +15,9 @@ import { submitFeedback } from "@/services/feedbackService";
 import type { MessageFeedback } from "@/types";
 import { MessageTranslation } from "./MessageTranslation";
 import { SourceReferences } from "./SourceReferences";
+import { ContinueResponseNotice } from "./ContinueResponseNotice";
+import { ResponseVersionSwitcher } from "./ResponseVersionSwitcher";
+import { getActiveVersionIndex, getResponseVersions } from "@/utils/responseVersions";
 
 type DataRecord = Record<string, unknown>;
 
@@ -113,6 +116,14 @@ interface AgentMessageProps {
   selectedForComparison?: boolean;
   /** Toggle selection for comparison; the Compare action is hidden when omitted (#675). */
   onToggleCompare?: (messageId: string) => void;
+  /** Continue a truncated reply (#677); the action is hidden when omitted. */
+  onContinue?: (messageId: string) => void;
+  /** This reply is being continued right now (#677). */
+  isContinuing?: boolean;
+  /** Disable continue / version switching while another request runs. */
+  isBusy?: boolean;
+  /** Show another regenerated version of this reply (#678); the switcher is hidden when omitted. */
+  onSelectVersion?: (messageId: string, index: number) => void;
 }
 
 export default function AgentMessage({
@@ -123,7 +134,13 @@ export default function AgentMessage({
   canRegenerate = false,
   selectedForComparison = false,
   onToggleCompare,
+  onContinue,
+  isContinuing = false,
+  isBusy = false,
+  onSelectVersion,
 }: AgentMessageProps) {
+  const versionCount = getResponseVersions(message).length;
+  const activeVersion = getActiveVersionIndex(message);
   const [copied, setCopied] = useState(false);
   const [showFeedbackComment, setShowFeedbackComment] = useState(false);
   const [feedbackComment, setFeedbackComment] = useState("");
@@ -463,6 +480,15 @@ export default function AgentMessage({
         <p className="mt-2 text-xs text-amber-400">cancelled</p>
       )}
 
+      {/* Backend-reported truncation (#677) */}
+      {onContinue && message.metadata?.truncated && (
+        <ContinueResponseNotice
+          onContinue={() => onContinue(message.id)}
+          isContinuing={isContinuing}
+          disabled={isBusy}
+        />
+      )}
+
       <div className="mt-2 flex items-center space-x-3">
         <button
           type="button"
@@ -513,6 +539,14 @@ export default function AgentMessage({
           <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Regenerate</span>
         </button>
+        {onSelectVersion && (
+          <ResponseVersionSwitcher
+            activeIndex={activeVersion}
+            total={versionCount}
+            disabled={isBusy}
+            onSelect={(index) => onSelectVersion(message.id, index)}
+          />
+        )}
         {onToggleCompare && (
           <button
             type="button"

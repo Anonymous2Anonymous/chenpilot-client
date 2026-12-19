@@ -55,3 +55,19 @@ describe('StreamTextAccumulator (#261)', () => {
     expect(acc.value).toBe('Swapping 10 XLM');
   });
 });
+
+describe('toStreamEvent tool events (#679)', () => {
+  it('keeps only a supported category and status', () => {
+    expect(
+      toStreamEvent({
+        event: 'tool',
+        data: '{"requestId":"r1","category":"defi","status":"running","name":"vault_scan","args":{"secret":"S..."}}',
+      }),
+    ).toEqual({ type: 'tool', requestId: 'r1', activity: { category: 'defi', status: 'running' } });
+  });
+
+  it('drops unknown categories and statuses', () => {
+    expect(toStreamEvent({ event: 'tool', data: '{"category":"shell","status":"running"}' })).toBeNull();
+    expect(toStreamEvent({ event: 'tool', data: '{"category":"wallet","status":"exploded"}' })).toBeNull();
+  });
+});

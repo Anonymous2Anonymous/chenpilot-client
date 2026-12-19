@@ -43,6 +43,7 @@ import agentService, {
   classifyAgentError,
   isStateChangingQuery,
   agentErrorMessage,
+  type AgentStreamOptions,
 } from "./agentService";
 import type { AgentStatus } from "@/types/agent";
 import { parseAgentEnvelope, protocolErrorResult } from "./agentEnvelope";
@@ -1433,7 +1434,7 @@ export class ApiService {
   // Agent query
   async queryAgent(
     data: AgentQueryRequest,
-    options?: { onDelta?: (text: string) => void; signal?: AbortSignal },
+    options?: AgentStreamOptions,
   ): Promise<AgentQueryResponse> {
     const isAbort = (error: unknown): boolean => {
       const value = error as { code?: string; name?: string };
