@@ -361,19 +361,8 @@ export interface TransactionSearchState {
 }
 
 // Agent Query Types
-export interface AgentQueryRequest {
-  userId: string;
-  query: string;
-}
-
-export interface AgentQueryResponse {
-  result: {
-    success: boolean;
-    data: string;
-    error?: string;
-    executionTrace?: ExecutionTrace;
-  };
-}
+// One definition of the agent query contract, shared with `@/types/agent` (#677, #680)
+export type { AgentQueryRequest, AgentQueryResponse } from "./agent";
 
 // Execution Trace Types
 export interface ExecutionTrace {
@@ -478,6 +467,12 @@ export interface ChatMessage {
     stateChanging?: boolean;
     /** Outcome of the latest status check after a timeout (#274). */
     actionStatus?: "pending" | "completed" | "failed" | "unknown";
+    /** The backend reported this reply as cut off by an output limit (#677). */
+    truncated?: boolean;
+    /** Earlier and later answers to the same prompt, oldest first (#678). */
+    versions?: import("@/utils/responseVersions").ResponseVersion[];
+    /** Index into `versions` of the answer currently shown (#678). */
+    activeVersion?: number;
   };
 }
 

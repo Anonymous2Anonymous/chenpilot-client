@@ -253,6 +253,7 @@ The live socket event `chat:message` must carry the same `{ cursor, message }` p
 | `delta` | `{"requestId":"...","seq":0,"text":"Checking "}` | Appends `text` in `seq` order; `seq` starts at 0 and increases by 1. A repeated or older `seq` is ignored. |
 | `final` | `{"requestId":"...","result":{"success":true,"data":"Your balance is 100 XLM","error":null}}` | Same `result` shape as `POST /query`. **Authoritative:** it replaces the streamed text, so content is never shown twice. Ends the request. |
 | `error` | `{"requestId":"...","message":"tool crashed"}` | Ends the request with a failed `result` (`error` = `message`). |
+| `tool` | `{"requestId":"...","category":"wallet","status":"started"}` | Optional (#679). Shown under "ChenPilot is thinking…" as a fixed label per category ("Checking wallet balances…"). `category` must be one of `wallet`, `payments`, `trading`, `defi`, `contacts`, `market_data`, `transactions`, `search`; `status` is `started`/`running`, `completed`/`done`, or `failed`/`error`. Any other field (tool name, arguments, results, addresses) is discarded before it reaches the UI, and unknown categories are not shown. Does not end the request. |
 
 Unknown events and malformed JSON are ignored.
 
@@ -261,6 +262,20 @@ Unknown events and malformed JSON are ignored.
 - **Interrupted stream:** a stream that ends without `final` is reported as `{"success":false,"error":"stream_incomplete"}`. Partial text is never treated as the answer.
 - **Cancellation:** `ChatEngine` aborts the in-flight `sendMessage` thunk when the route changes or the chat unmounts. The `AbortSignal` cancels the fetch and stops the body reader. The partial preview is cleared without an error bubble, the user message is marked `failed`/`cancelled`, and late deltas are dropped because they no longer match the in-flight request id. The backend should stop work when the client disconnects.
 - **Rendering:** partial text is rendered with `AgentMarkdown`, under the same safety policy as final messages (`docs/MARKDOWN_SAFETY.md`).
+
+### Response Continuation (#677)
+
+**Proposed; backend support not yet confirmed.** A reply counts as truncated only when `result.truncated` is `true` or `result.finishReason` (alias `stopReason`) is `length`, `max_tokens`, `max_output_tokens` or `truncated`. The client never guesses from the text. Such a reply shows "This response was cut off" and a **Continue response** action.
+
+Continuing sends `POST /query` (or `/query/stream`) with a fresh `clientRequestId`, `query` set to a short fixed instruction (`"Continue your previous response from exactly where it stopped."`) and `"continuation":{"requestId":"<requestId of the truncated reply>"}`. The user's original prompt is not resent and no user message is added. The returned `data` is appended to the same reply; if it is truncated again, the user can continue again. A failed continuation leaves the reply unchanged and shows an error toast. Backends without continuation support should answer from conversation context or fail. They must not re-run the original prompt's actions.
+
+### Response Versions (#678)
+
+Client-only. **Regenerate** on the latest reply re-sends its prompt and stores the answer as a new version of the same message (`metadata.versions`, oldest first, at most 10; `metadata.activeVersion`). Earlier answers stay available through the "Version n of m" control. Each version keeps its own content, citations, execution trace, truncation flag and request id. Versions are saved with the local chat history. No new endpoint.
+
+### Confirmation Gate For Consequential Actions (#680)
+
+Before the client sends a request that may change account or application state, the user must review and confirm it. That covers sending, transferring, paying or withdrawing funds, swapping or trading, deposit/lend/borrow/stake/claim and other DeFi position changes, deploying or invoking contracts, adding/editing/removing contacts or trustlines, and changing account settings. Read-only questions are not gated. Regenerating a reply to such a prompt asks again. Cancelling keeps the typed text. Confirmed requests carry `"actionConfirmed": true`. Other requests omit the field. Backends may use it to require confirmation, but the field is a client hint, not authorization: signing and authorization rules in "Signing And Authorization Boundary" still apply.
 
 ## Chat History Endpoint
 

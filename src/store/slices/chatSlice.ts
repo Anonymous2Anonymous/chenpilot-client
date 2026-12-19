@@ -3,6 +3,8 @@ import { logger } from "../../utils/logger";
 import { ChatMessage, Conversation, MessageFeedback } from "@/types";
 import { AgentQueryResponse } from "@/types/agent";
 import apiService from "@/services/api";
+import { logout } from "./authSlice";
+import { clearChatDraft } from "@/utils/format";
 import { VOICE_MESSAGE } from "@/constants";
 import {
   CONVERSATION_DELETED,
@@ -14,6 +16,13 @@ import {
 import { stashDeletedConversation, takeRecentlyDeleted } from "@/utils/recentlyDeleted";
 import { normalizeSourceReferences } from "@/utils/sourceReferences";
 import { getResponseStyle, toResponseStyleRequest } from "@/utils/responseStyle";
+import { CONTINUE_PROMPT, appendContinuation, isTruncatedResult } from "@/utils/responseContinuation";
+import {
+  addResponseVersion,
+  selectResponseVersion,
+  syncActiveVersion,
+} from "@/utils/responseVersions";
+import { mergeToolActivity, type ToolActivityItem } from "@/utils/toolActivity";
 
 // ─── Voice message payload ────────────────────────────────────────────────────
 export interface SendVoiceMessagePayload {
@@ -52,6 +61,10 @@ interface ChatState {
   historyError: string | null;
   /** Partial agent reply while a streamed response is in flight (#261); cleared when it settles. */
   streamingResponse: { requestId: string; text: string } | null;
+  /** Sanitized tool categories reported for the in-flight request (#679); cleared when it settles. */
+  toolActivity: { requestId: string; items: ToolActivityItem[] } | null;
+  /** Id of the agent message currently being continued (#677), or null. */
+  continuingMessageId: string | null;
   /** Cursor for the next older history page (#264); null when unknown or exhausted. */
   historyCursor: string | null;
   historyHasMore: boolean;
@@ -83,6 +96,8 @@ const initialState: ChatState = {
   historyStatus: "idle",
   historyError: null,
   streamingResponse: null,
+  toolActivity: null,
+  continuingMessageId: null,
   historyCursor: null,
   historyHasMore: false,
   isLoadingOlderHistory: false,
@@ -90,6 +105,19 @@ const initialState: ChatState = {
 };
 
 const DEFAULT_CONVERSATION_TITLE = "New Chat";
+
+/** Save the open conversation's messages after an in-place change (#677, #678). */
+const persistCurrentHistory = (state: ChatState) => {
+  if (!state.currentConversation) return;
+  state.chatHistory[state.currentConversation.id] = [...state.messages];
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem("chat_history", JSON.stringify(state.chatHistory));
+    } catch {
+      // Storage full or unavailable: the in-memory state is still correct
+    }
+  }
+};
 
 export const generateConversationTitle = (content: unknown): string => {
   if (typeof content !== "string") return DEFAULT_CONVERSATION_TITLE;
@@ -412,6 +440,8 @@ export type SendMessageArg =
       clientTimestamp?: number;
       /** Reuse the original request id when retrying, so the backend can deduplicate (#262). */
       clientRequestId?: string;
+      /** The user confirmed this state-changing request in the review dialog (#680). */
+      actionConfirmed?: boolean;
     };
 
 const clientRequestIdFor = (arg: SendMessageArg, requestId: string): string =>
@@ -429,6 +459,15 @@ const retryMetadata = (query: string, tempId: string, requestId: string, errorKi
   retryTempId: tempId,
   stateChanging: isStateChangingQuery(query),
 });
+
+/** Another agent request is in flight. */
+const isChatBusy = (state: unknown): boolean => {
+  const chat = (state as { chat: ChatState }).chat;
+  return chat.isLoading || chat.isTyping;
+};
+
+const getErrorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error && error.message ? error.message : fallback;
 
 function isAbortError(error: unknown): boolean {
   const err = error as { code?: string; name?: string; message?: string };
@@ -481,7 +520,6 @@ export const sendMessage = createAsyncThunk(
         };
       }
 
-      const response = await apiService.queryAgent({ userId, query });
       // The client request id is the idempotency key: a retry reuses it so the backend can
       // recognise a repeat (#262).
       const clientRequestId = clientRequestIdFor(arg, requestId);
@@ -500,11 +538,15 @@ export const sendMessage = createAsyncThunk(
             clientRequestId,
             // Per-conversation response style; omitted when it is the default (#676)
             responseStyle: toResponseStyleRequest(getResponseStyle(conversation.id)),
+            // Only set after the user reviewed a state-changing request (#680)
+            ...(typeof arg === 'object' && arg.actionConfirmed ? { actionConfirmed: true } : {}),
           },
           {
             signal: tracked.signal,
             // Partial text is streamed into `streamingResponse` when the backend supports it (#261)
             onDelta: (text) => dispatch(streamingDelta({ requestId, text })),
+            // Supported tool categories only; names and payloads are dropped upstream (#679)
+            onToolActivity: (activity) => dispatch(toolActivityUpdate({ requestId, activity })),
           },
         );
       } catch (error) {
@@ -557,6 +599,8 @@ export const sendMessage = createAsyncThunk(
       const serverTimestamp = typeof rawServerTimestamp === 'string' && isNaN(Number(rawServerTimestamp))
         ? new Date(rawServerTimestamp).getTime()
         : Number(rawServerTimestamp);
+      const serverTimestampMs = Number.isFinite(serverTimestamp) ? serverTimestamp : Date.now();
+      const messageTimestamp = new Date(serverTimestampMs).toISOString();
 
       // Create user message representation with updated serverTimestamp and success status.
       // Adopt the server id when the backend returns one (#266).
@@ -599,6 +643,8 @@ export const sendMessage = createAsyncThunk(
           executionTrace: response.result.executionTrace,
           // Backend citations, validated before they are stored or rendered (#674)
           sources: normalizeSourceReferences(response.result.sources ?? response.result.citations),
+          // Only when the backend says the reply hit an output limit (#677)
+          ...(isTruncatedResult(response.result) ? { truncated: true } : {}),
           serverTimestamp: serverTimestamp,
           // Store raw structured data in metadata if it was JSON
           rawData: typeof content !== "string" ? content : undefined,
@@ -617,11 +663,11 @@ export const sendMessage = createAsyncThunk(
 
 export const regenerateLastResponse = createAsyncThunk(
   "chat/regenerateLastResponse",
-  async (_, { getState, rejectWithValue, signal }) => {
-    const state = getState() as { chat: ChatState };
-    if (state.chat.isTyping || state.chat.isLoading) {
-      return rejectWithValue("busy");
-    }
+  async (
+    arg: { actionConfirmed?: boolean } | void,
+    { getState, rejectWithValue, signal },
+  ) => {
+    const state = getState() as { chat: ChatState; auth: { user?: { id?: string } | null } };
     if (state.chat.currentConversation && state.chat.currentConversation.isActive === false) {
       return rejectWithValue("inactive");
     }
@@ -647,6 +693,8 @@ export const regenerateLastResponse = createAsyncThunk(
           userId,
           query: String(precedingUser.content),
           responseStyle: toResponseStyleRequest(getResponseStyle(state.chat.currentConversation?.id)),
+          // Regenerating re-runs the prompt, so a state-changing prompt needs confirming again (#680)
+          ...(arg && arg.actionConfirmed ? { actionConfirmed: true } : {}),
         },
         { signal },
       );
@@ -664,6 +712,54 @@ export const regenerateLastResponse = createAsyncThunk(
       );
     }
   },
+  // Checked before `pending` is dispatched: inside the payload creator the request's own
+  // pending action has already set `isLoading`, so the check would always fail.
+  { condition: (_arg, { getState }) => !isChatBusy(getState()) },
+);
+
+/**
+ * Continue a reply the backend reported as truncated (#677). Sends a short continuation
+ * instruction that references the truncated reply's request id; the original prompt is not
+ * resent and no user message is added. The continuation is appended to the same reply.
+ */
+export const continueResponse = createAsyncThunk(
+  "chat/continueResponse",
+  async (messageId: string, { getState, rejectWithValue, signal, requestId }) => {
+    const state = getState() as { chat: ChatState; auth: { user?: { id?: string } | null } };
+    const message = state.chat.messages.find((m) => m.id === messageId);
+    if (!message || message.type !== "agent" || !message.metadata?.truncated) {
+      return rejectWithValue("not continuable");
+    }
+    const previousRequestId = message.metadata.requestId;
+    if (!previousRequestId) {
+      return rejectWithValue("not continuable");
+    }
+    const userId = state.auth.user?.id;
+    if (!userId) {
+      return rejectWithValue("User not authenticated");
+    }
+    try {
+      const response = await apiService.queryAgent(
+        {
+          userId,
+          query: CONTINUE_PROMPT,
+          clientRequestId: `agent_continue_${requestId}`,
+          continuation: { requestId: previousRequestId },
+        },
+        { signal },
+      );
+      if (response.result.success === false || typeof response.result.data !== "string") {
+        return rejectWithValue(response.result.error || "Could not continue the response");
+      }
+      return { messageId, response };
+    } catch (error: unknown) {
+      if (signal.aborted || isAbortError(error)) {
+        return rejectWithValue(ABORT_ERROR);
+      }
+      return rejectWithValue(getErrorMessage(error, "Could not continue the response"));
+    }
+  },
+  { condition: (_arg, { getState }) => !isChatBusy(getState()) },
 );
 
 // ─── sendVoiceMessage thunk ───────────────────────────────────────────────────
@@ -1314,6 +1410,22 @@ const chatSlice = createSlice({
         state.streamingResponse.text = action.payload.text;
       }
     },
+    /** Record a sanitized tool category for the in-flight request (#679); late events are ignored. */
+    toolActivityUpdate: (
+      state,
+      action: PayloadAction<{ requestId: string; activity: ToolActivityItem }>,
+    ) => {
+      if (state.toolActivity?.requestId === action.payload.requestId) {
+        state.toolActivity.items = mergeToolActivity(state.toolActivity.items, action.payload.activity);
+      }
+    },
+    /** Show another stored answer for the same prompt (#678). */
+    setActiveResponseVersion: (state, action: PayloadAction<{ messageId: string; index: number }>) => {
+      const index = state.messages.findIndex((m) => m.id === action.payload.messageId);
+      if (index === -1) return;
+      state.messages[index] = selectResponseVersion(state.messages[index], action.payload.index);
+      persistCurrentHistory(state);
+    },
     /** Merge server-delivered messages (live or resynced) with dedupe against local/optimistic copies (#277). */
     mergeSyncedMessages: (state, action: PayloadAction<ChatMessage[]>) => {
       state.messages = mergeIncomingMessages(state.messages, action.payload);
@@ -1416,6 +1528,7 @@ const chatSlice = createSlice({
         state.isTyping = true;
         state.error = null;
         state.streamingResponse = { requestId: action.meta.requestId, text: "" };
+        state.toolActivity = { requestId: action.meta.requestId, items: [] };
 
         const query = typeof action.meta.arg === 'string' ? action.meta.arg : action.meta.arg.query;
         const tempId = typeof action.meta.arg === 'object' && action.meta.arg.tempId
@@ -1470,6 +1583,9 @@ const chatSlice = createSlice({
         // reply is never shown twice (#261)
         if (state.streamingResponse?.requestId === action.meta.requestId) {
           state.streamingResponse = null;
+        }
+        if (state.toolActivity?.requestId === action.meta.requestId) {
+          state.toolActivity = null;
         }
 
         // Debug logging to see what the server is returning
@@ -1572,6 +1688,9 @@ const chatSlice = createSlice({
         if (state.streamingResponse?.requestId === action.meta.requestId) {
           state.streamingResponse = null;
         }
+        if (state.toolActivity?.requestId === action.meta.requestId) {
+          state.toolActivity = null;
+        }
 
         // The conversation was deleted mid-request: nothing to show or mark as failed (#269)
         if (action.payload === CONVERSATION_DELETED) {
@@ -1668,21 +1787,20 @@ const chatSlice = createSlice({
         state.isTyping = false;
         const index = state.messages.findIndex((message) => message.id === action.payload.agentId);
         if (index !== -1) {
-          state.messages[index] = {
-            ...state.messages[index],
+          const result = action.payload.response.result;
+          // The regenerated answer becomes a new version; earlier answers stay switchable (#678)
+          state.messages[index] = addResponseVersion(state.messages[index], {
             content: action.payload.content,
-            metadata: {
-              ...state.messages[index].metadata,
-              status: "success",
-              success: action.payload.response.result.success,
-              error: action.payload.response.result.error,
-              executionTrace: action.payload.response.result.executionTrace,
-              // A regenerated answer replaces the old citations (#674)
-              sources: normalizeSourceReferences(
-                action.payload.response.result.sources ?? action.payload.response.result.citations,
-              ),
-            },
-          };
+            createdAt: new Date().toISOString(),
+            success: result.success,
+            error: result.error,
+            executionTrace: result.executionTrace,
+            // Each version keeps its own citations (#674)
+            sources: normalizeSourceReferences(result.sources ?? result.citations),
+            truncated: isTruncatedResult(result) || undefined,
+            requestId: result.requestId ?? state.messages[index].metadata?.requestId,
+          });
+          persistCurrentHistory(state);
         }
       })
       .addCase(regenerateLastResponse.rejected, (state, action) => {
@@ -1693,6 +1811,45 @@ const chatSlice = createSlice({
           return;
         }
         state.error = action.payload as string;
+      })
+
+      .addCase(continueResponse.pending, (state, action) => {
+        state.isLoading = true;
+        state.isTyping = true;
+        state.error = null;
+        state.continuingMessageId = action.meta.arg;
+      })
+      .addCase(continueResponse.fulfilled, (state, action) => {
+        state.isLoading = false;
+        state.isTyping = false;
+        state.continuingMessageId = null;
+        const index = state.messages.findIndex((m) => m.id === action.payload.messageId);
+        if (index === -1) return;
+        const message = state.messages[index];
+        const result = action.payload.response.result;
+        const nextSources = normalizeSourceReferences(result.sources ?? result.citations);
+        state.messages[index] = syncActiveVersion({
+          ...message,
+          content: appendContinuation(String(message.content ?? ""), String(result.data)),
+          metadata: {
+            ...message.metadata,
+            // Still truncated: the user can continue again from the new request
+            truncated: isTruncatedResult(result) || undefined,
+            requestId: result.requestId ?? message.metadata?.requestId,
+            sources: nextSources.length ? [...(message.metadata?.sources ?? []), ...nextSources] : message.metadata?.sources,
+          },
+        });
+        persistCurrentHistory(state);
+      })
+      .addCase(continueResponse.rejected, (state, action) => {
+        state.isLoading = false;
+        state.isTyping = false;
+        state.continuingMessageId = null;
+        if (action.payload === ABORT_ERROR || action.payload === "busy" || action.payload === "not continuable") {
+          return;
+        }
+        // The partial reply stays as it was; the user can try continuing again
+        state.error = (action.payload as string) ?? "Could not continue the response";
       })
 
       // ── sendVoiceMessage ───────────────────────────────────────────────────
@@ -1766,6 +1923,8 @@ export const {
   resolveOptimisticUpdate,
   setMessageDelivery,
   streamingDelta,
+  toolActivityUpdate,
+  setActiveResponseVersion,
   mergeSyncedMessages,
 } = chatSlice.actions;
 export default chatSlice.reducer;
