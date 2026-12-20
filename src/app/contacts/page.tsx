@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { getContacts, createContact, updateContact, deleteContact } from '@/store/slices/contactsSlice';
@@ -18,6 +18,8 @@ import {
   Trash2,
   Copy,
   QrCode,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { formatAddress } from '@/utils/format';
 import { Contact, CreateContactRequest, SUPPORTED_ASSETS } from '@/types';
@@ -26,6 +28,12 @@ import toast from 'react-hot-toast';
 import { useT } from "@/lib/i18n/useT";
 import { buildLoginUrl, getCurrentPath } from '@/utils/authRedirect';
 import { matchesContactAlias } from '@/utils/contactPreferences';
+import { parseImportFile, SUPPORTED_IMPORT_VERSION, type ContactsImportPreview } from '@/utils/contactsImport';
+import { buildSelectedContactExport } from '@/utils/selectedContactExport';
+import { downloadTextFile } from '@/utils/format';
+import { ImportPreviewModal } from '@/components/contacts/ImportPreviewModal';
+
+const MAX_CONTACT_IMPORT_SIZE_BYTES = 2 * 1024 * 1024;
 
 export default function ContactsPage() {
   const router = useRouter();
@@ -40,11 +48,18 @@ export default function ContactsPage() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
+  const [importPreview, setImportPreview] = useState<ContactsImportPreview | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const importFileRef = useRef<HTMLInputElement>(null);
   const [formData, setFormData] = useState<CreateContactRequest>({
+  const [formData, setFormData] = useState<CreateContactRequest & { labelsInput?: string }>({
     name: '',
     address: '',
     tokenType: 'XLM',
-  });
+    labels: [],
+    labelsInput: '',
+  })
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -65,10 +80,14 @@ export default function ContactsPage() {
   const handleCreateContact = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
-      await dispatch(createContact(formData)).unwrap();
+      const contactPayload = {
+        ...formData,
+        labels: formData.labelsInput ? formData.labelsInput.split(',').map(s => s.trim()).filter(Boolean) : (formData.labels || []),
+      };
+      await dispatch(createContact(contactPayload)).unwrap();
       toast.success('Contact created successfully!');
       setIsCreateModalOpen(false);
-      setFormData({ name: '', address: '', tokenType: 'XLM' });
+      setFormData({ name: '', address: '', tokenType: 'XLM', labels: [], labelsInput: '' });
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : String(error ?? 'Failed to create contact'));
     }
@@ -78,11 +97,15 @@ export default function ContactsPage() {
     event.preventDefault();
     if (!editingContact) return;
     try {
-      await dispatch(updateContact({ id: editingContact.id, data: formData })).unwrap();
+      const contactPayload = {
+        ...formData,
+        labels: formData.labelsInput ? formData.labelsInput.split(',').map(s => s.trim()).filter(Boolean) : (formData.labels || []),
+      };
+      await dispatch(updateContact({ id: editingContact.id, data: contactPayload })).unwrap();
       toast.success('Contact updated successfully!');
       setIsEditModalOpen(false);
       setEditingContact(null);
-      setFormData({ name: '', address: '', tokenType: 'XLM' });
+      setFormData({ name: '', address: '', tokenType: 'XLM', labels: [], labelsInput: '' });
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : String(error ?? 'Failed to update contact'));
     }
@@ -109,6 +132,71 @@ export default function ContactsPage() {
     }
   };
 
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = '';
+
+    if (file.size > MAX_CONTACT_IMPORT_SIZE_BYTES) {
+      toast.error('Contact import files must be 2 MB or smaller.');
+      return;
+    }
+
+    try {
+      const result = parseImportFile(await file.text(), contacts);
+      if (!result.ok) {
+        toast.error(result.error.message);
+        return;
+      }
+      setImportPreview(result.preview);
+    } catch {
+      toast.error('Could not read this contact file.');
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!importPreview || isImporting) return;
+    setIsImporting(true);
+    let importedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (const row of importPreview.rows) {
+        if (row.status !== 'valid') continue;
+        try {
+          await dispatch(createContact(row.data)).unwrap();
+          importedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+      await dispatch(getContacts(undefined));
+      setImportPreview(null);
+      setSelectedContactIds([]);
+      if (failedCount > 0) {
+        toast.error(`Imported ${importedCount}; ${failedCount} contact${failedCount === 1 ? '' : 's'} could not be added.`);
+      } else {
+        toast.success(`Imported ${importedCount} contacts.`);
+      }
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleExportSelected = () => {
+    if (selectedContactIds.length === 0) return;
+    const result = buildSelectedContactExport(contacts, selectedContactIds);
+    downloadTextFile(result.filename, result.content, result.mimeType);
+    toast.success(`Exported ${selectedContactIds.length} contacts as vCard 4.0.`);
+  };
+
+  const toggleContactSelection = (contactId: string) => {
+    setSelectedContactIds((current) => current.includes(contactId)
+      ? current.filter((id) => id !== contactId)
+      : [...current, contactId]);
+  };
+
   const openEditModal = (contact: Contact) => {
     setEditingContact(contact);
     setFormData({
@@ -116,8 +204,9 @@ export default function ContactsPage() {
       address: contact.address,
       tokenType: contact.tokenType,
       note: contact.note ?? '',
+      labels: contact.labels ?? [],
+      labelsInput: (contact.labels ?? []).join(', '),
     });
-    setIsEditModalOpen(true);
   };
 
   const copyToClipboard = (text: string, label: string) => {
@@ -175,6 +264,35 @@ export default function ContactsPage() {
             {resultCountMessage}
           </p>
 
+          <div className="mb-6 space-y-3">
+            <p className="text-xs text-gray-400">
+              Import: ChenPilot Contacts JSON v{SUPPORTED_IMPORT_VERSION} (name, address, tokenType, optional note). Export: vCard 4.0 (.vcf), name and address only.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={importFileRef}
+                type="file"
+                accept=".json,application/json"
+                aria-label="Choose contacts JSON v1 file"
+                className="sr-only"
+                onChange={(event) => void handleImportFile(event)}
+              />
+              <Button type="button" variant="secondary" onClick={() => importFileRef.current?.click()}>
+                <Upload aria-hidden="true" className="mr-2 h-4 w-4" />
+                Import JSON v{SUPPORTED_IMPORT_VERSION}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={selectedContactIds.length === 0}
+                onClick={handleExportSelected}
+              >
+                <Download aria-hidden="true" className="mr-2 h-4 w-4" />
+                Export selected as vCard (.vcf){selectedContactIds.length ? ` · ${selectedContactIds.length}` : ''}
+              </Button>
+            </div>
+          </div>
+
           {isLoading ? (
             <div className="py-12 text-center">
               <div className="mx-auto h-12 w-12 animate-spin rounded-full border-b-2 border-primary-600" />
@@ -201,8 +319,24 @@ export default function ContactsPage() {
                       <p className="text-sm text-gray-300">
                         <LtrText>{contact.tokenType}</LtrText>
                       </p>
+                      {contact.labels && contact.labels.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {contact.labels.map((label, idx) => (
+                            <span key={idx} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-800 text-gray-300 border border-gray-700">
+                              {label}
+                            </span>
+                          ))}
+                    </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${contact.name} for export`}
+                        checked={selectedContactIds.includes(contact.id)}
+                        onChange={() => toggleContactSelection(contact.id)}
+                        className="mr-1 h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
                       <Button
                         type="button"
                         variant="ghost"
@@ -312,6 +446,13 @@ export default function ContactsPage() {
             </select>
           </div>
           
+          <Input
+            label="Labels (comma-separated)"
+            placeholder="e.g. family, exchange"
+            value={formData.labelsInput || ''}
+            onChange={(e) => setFormData({ ...formData, labelsInput: e.target.value })}
+          />
+          
           <div className="flex flex-wrap justify-end gap-3 pt-4">
             <Button
               type="button"
@@ -366,6 +507,13 @@ export default function ContactsPage() {
               ))}
             </select>
           </div>
+
+          <Input
+            label="Labels (comma-separated)"
+            placeholder="e.g. family, exchange"
+            value={formData.labelsInput || ''}
+            onChange={(e) => setFormData({ ...formData, labelsInput: e.target.value })}
+          />
           
           <div className="flex flex-wrap justify-end gap-3 pt-4">
             <Button
@@ -381,6 +529,14 @@ export default function ContactsPage() {
           </div>
         </form>
       </Modal>
+
+      <ImportPreviewModal
+        isOpen={Boolean(importPreview)}
+        onClose={() => setImportPreview(null)}
+        preview={importPreview}
+        isImporting={isImporting}
+        onConfirm={() => void handleConfirmImport()}
+      />
 
       </div>
     </ChatLayout>

@@ -16,7 +16,7 @@ const message = (delivery?: NonNullable<ChatMessage['metadata']>['delivery']): C
   id: 'm1',
   type: 'user',
   content: 'send 5 XLM',
-  timestamp: '2026-01-01T00:00:00Z',
+  timestamp: new Date().toISOString(),
   metadata: delivery ? { delivery } : undefined,
 });
 
@@ -44,6 +44,26 @@ describe('UserMessage delivery state (#266)', () => {
     expect(saveButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
     expect(cancelButton).toHaveAttribute('title', 'Cancel editing message');
     expect(cancelButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('hides edit after the edit window and preserves the original sent time when marked edited', () => {
+    const sentAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+    const oldMessage = { ...message(), timestamp: sentAt };
+    const { rerender } = render(<UserMessage message={oldMessage} onEdit={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Edit message' })).not.toBeInTheDocument();
+
+    const editedAt = new Date().toISOString();
+    rerender(
+      <UserMessage
+        message={{ ...message(), timestamp: sentAt, editedAt }}
+        onEdit={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Edited · originally sent/)).toHaveAttribute('dateTime', editedAt);
+    expect(screen.getByText(/Edited · originally sent/)).toHaveAttribute(
+      'title',
+      `Originally sent ${new Date(sentAt).toLocaleString()}`,
+    );
   });
 
   it('offers retry only for failed messages', () => {

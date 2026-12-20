@@ -22,6 +22,7 @@ import type { ChatMessage } from "@/types";
 import { canRetry, getDeliveryState } from "@/store/messageDelivery";
 import VoiceMessagePlayer from "@/components/chat/VoiceMessagePlayer";
 import { MessageTranslation } from "./MessageTranslation";
+import { isMessageWithinEditWindow } from "@/utils/messageEditing";
 
 interface UserMessageProps {
   message: ChatMessage;
@@ -101,7 +102,7 @@ export default function UserMessage({
 
   const handleSaveEdit = () => {
     const updatedContent = editContent.trim();
-    if (updatedContent && updatedContent !== contentText) {
+    if (canEdit && updatedContent && updatedContent !== contentText) {
       onEdit?.(message.id, updatedContent);
     }
     setIsEditing(false);
@@ -122,6 +123,14 @@ export default function UserMessage({
   };
 
   const isVoice = message.messageType === "voice" && Boolean(message.voice);
+  const canEdit = Boolean(
+    onEdit &&
+      !isVoice &&
+      !isPending &&
+      !isQueued &&
+      !isFailed &&
+      isMessageWithinEditWindow(message),
+  );
 
   return (
     <div className="flex flex-col items-end">
@@ -227,7 +236,7 @@ export default function UserMessage({
                 <Copy aria-hidden="true" className="h-4 w-4" />
               )}
             </button>
-            {onEdit && !isVoice && (
+            {canEdit && (
               <button
                 type="button"
                 onClick={() => {
@@ -276,6 +285,16 @@ export default function UserMessage({
               </button>
             )}
           </div>
+        )}
+        {message.editedAt && !isEditing && (
+          <p className="mt-2 text-right text-[11px] text-purple-100/70">
+            <time
+              dateTime={message.editedAt}
+              title={`Originally sent ${new Date(message.timestamp).toLocaleString()}`}
+            >
+              Edited · originally sent {new Date(message.timestamp).toLocaleString()}
+            </time>
+          </p>
         )}
       </div>
       {!!message.replyCount && message.replyCount > 0 && (

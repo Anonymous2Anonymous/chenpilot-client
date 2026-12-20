@@ -164,6 +164,8 @@ export interface Contact {
   defaultMemoType?: ContactMemoType;
   /** Optional alternate names used when searching for a saved contact. */
   aliases?: string[];
+  /** Optional list of user-defined labels or tags attached to this contact (#639). */
+  labels?: string[];
 }
 
 export interface CreateContactRequest {
@@ -174,6 +176,7 @@ export interface CreateContactRequest {
   defaultMemoType?: ContactMemoType;
   note?: string;
   aliases?: string[];
+  labels?: string[];
 }
 
 export interface UpdateContactRequest {
@@ -182,6 +185,9 @@ export interface UpdateContactRequest {
   tokenType?: TokenType;
   defaultMemo?: string;
   defaultMemoType?: ContactMemoType;
+  note?: string;
+  aliases?: string[];
+  labels?: string[];
 }
 
 /**
@@ -296,6 +302,17 @@ export interface StellarOperation {
   to?: string;
   source_account: string;
   direction?: TransactionDirection;
+  starting_balance?: string;
+  limit?: string;
+  buying_asset_code?: string;
+  selling_asset_code?: string;
+  offer_id?: string;
+  account?: string;
+  trustor?: string;
+  authorize?: boolean;
+  bump?: string;
+  function_type?: string;
+  parameters?: Record<string, unknown>;
 }
 
 export interface StellarTransaction {
@@ -423,6 +440,8 @@ export interface ChatMessage {
   messageType?: MessageType;
   content: string;
   timestamp: string;
+  /** Timestamp of the latest local edit; `timestamp` remains the original sent time. */
+  editedAt?: string;
   serverTimestamp?: number | string;
   parentId?: string;
   threadId?: string;

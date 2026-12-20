@@ -12,15 +12,33 @@ const ROWS: Array<{ key: keyof NotificationPreferences; label: string; descripti
   { key: 'chat', label: 'Chat Notifications', description: 'Get notified of new AI agent responses' },
 ];
 
+const SECURITY_ROWS: Array<{
+  key: keyof NonNullable<NotificationPreferences['securityEvents']>;
+  label: string;
+  description: string;
+}> = [
+  { key: 'newSignIns', label: 'New sign-in alerts', description: 'Get notified when a new sign-in is recorded' },
+  { key: 'passwordChanges', label: 'Password change alerts', description: 'Get notified when your password changes' },
+  { key: 'mfaChanges', label: 'MFA change alerts', description: 'Get notified when two-factor settings change' },
+  { key: 'sessionRevocations', label: 'Session revocation alerts', description: 'Get notified when a browser session is signed out' },
+];
+
 const isUnsupported = (error: unknown) => {
   const status = (error as { response?: { status?: number } })?.response?.status;
   return status === 404 || status === 501;
 };
 
-const isValid = (value: unknown): value is NotificationPreferences =>
-  !!value &&
-  typeof (value as NotificationPreferences).transactions === 'boolean' &&
-  typeof (value as NotificationPreferences).chat === 'boolean';
+const isValid = (value: unknown): value is NotificationPreferences => {
+  if (
+    !value ||
+    typeof (value as NotificationPreferences).transactions !== 'boolean' ||
+    typeof (value as NotificationPreferences).chat !== 'boolean'
+  ) return false;
+  const securityEvents = (value as NotificationPreferences).securityEvents;
+  return securityEvents === undefined || SECURITY_ROWS.every(
+    (row) => typeof securityEvents[row.key] === 'boolean',
+  );
+};
 
 /**
  * Controlled notification preferences (#301). Values come from the account; each change is
@@ -104,6 +122,32 @@ export function NotificationPreferencesSection() {
           />
         </div>
       ))}
+      {prefs.securityEvents && (
+        <section aria-labelledby="security-event-notification-title" className="space-y-4 border-t border-gray-800 pt-4">
+          <h4 id="security-event-notification-title" className="text-sm font-medium text-white">
+            Account security events
+          </h4>
+          {SECURITY_ROWS.map((row) => (
+            <div key={row.key} className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-white">{row.label}</p>
+                <p className="text-sm text-gray-400">{row.description}</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={prefs.securityEvents![row.key]}
+                disabled={saving}
+                onChange={(event) => save({
+                  ...prefs,
+                  securityEvents: { ...prefs.securityEvents!, [row.key]: event.target.checked },
+                }, prefs)}
+                aria-label={row.label}
+                className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+              />
+            </div>
+          ))}
+        </section>
+      )}
       {saving && <p role="status" className="text-xs text-gray-400">Saving…</p>}
       {failedChange && !saving && (
         <div role="alert" className="flex items-center gap-3 text-sm text-red-400">

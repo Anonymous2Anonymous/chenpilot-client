@@ -846,7 +846,9 @@ export class ApiService {
   /**
    * Saved notification preferences for the current user (#301).
    * Proposed contract: `GET /users/me/notification-preferences` →
-   * `{ "transactions": boolean, "chat": boolean }`.
+  * `{ "transactions": boolean, "chat": boolean, "securityEvents"?: { "newSignIns": boolean,
+  * "passwordChanges": boolean, "mfaChanges": boolean, "sessionRevocations": boolean } }`.
+  * Security controls are shown only when the server returns the optional object.
    *
    * @throws {AxiosError} 404/501 when the backend does not support preferences yet.
    */

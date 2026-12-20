@@ -929,6 +929,7 @@ const chatSlice = createSlice({
           ...action.payload.updates,
         };
         state.messages = sortMessagesChronologically(state.messages);
+        persistCurrentHistory(state);
       }
     },
     setMessageFeedback: (

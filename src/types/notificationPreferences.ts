@@ -4,4 +4,11 @@ export interface NotificationPreferences {
   transactions: boolean;
   /** Notify about new AI agent responses. */
   chat: boolean;
+  /** Present only when the backend supports account-security event preferences. */
+  securityEvents?: {
+    newSignIns: boolean;
+    passwordChanges: boolean;
+    mfaChanges: boolean;
+    sessionRevocations: boolean;
+  };
 }
