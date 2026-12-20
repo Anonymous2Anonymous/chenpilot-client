@@ -313,232 +313,54 @@ interface PaymentRequestConfig extends AxiosRequestConfig {
 
 /**
  * Main API service handling HTTP requests, authentication state,
- * error retries, background token refreshes, and backend integrations.
+ * error retries, background token refreshes, and domain-specific integrations.
+ *
+ * Internally decomposes operations across cohesive domain modules (auth, wallet,
+ * chat, contacts, liquidity, audit) while retaining a single configured Axios client.
  */
 export class ApiService {
-  private api: AxiosInstance;
-  private token: string | null = null;
+  public api: AxiosInstance;
+  public auth: AuthApi;
+  public wallet: WalletApi;
+  public chat: ChatApi;
+  public contacts: ContactsApi;
+  public liquidity: LiquidityApi;
+  public audit: AuditApi;
+  private client: ApiClient;
 
-  constructor() {
-    this.loadTokenFromStorage();
-
-    this.api = axios.create({
-      baseURL:
-        process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:2333",
-      timeout: 30000,
-      headers: {
-        "Content-Type": "application/json",
-      },
-    });
-
-    // Attach the current token to outgoing requests.
-    this.api.interceptors.request.use(
-      (config) => {
-        const existingId = extractCorrelationId(config.headers);
-        const correlationId = existingId ?? generateCorrelationId('http');
-        setCorrelationIdHeader(config.headers, correlationId);
-        (config as AxiosRequestConfig & { correlationId?: string }).correlationId = correlationId;
-        if (this.token) {
-          config.headers.Authorization = `Bearer ${this.token}`;
-        }
-
-        return config;
-      },
-      (error) => Promise.reject(error),
-    );
-
-    // Retry eligible transient failures. Payment requests must carry an
-    // idempotency key before being retried.
-    this.api.interceptors.response.use(
-      (response) => {
-        const correlationId =
-          extractCorrelationId(response.headers) ??
-          extractCorrelationId(response.config?.headers);
-        if (correlationId) {
-          (response as typeof response & { correlationId?: string }).correlationId = correlationId;
-          setCorrelationIdHeader(response.config?.headers, correlationId);
-        }
-        return response;
-      },
-      async (error) => {
-        const correlationId = correlationIdForError(error);
-        if (correlationId) {
-          (error as { correlationId?: string }).correlationId = correlationId;
-        }
-        const originalRequest = error.config as
-          | (AxiosRequestConfig & {
-              _retryCount?: number;
-              paymentOperation?: boolean;
-            })
-          | undefined;
-
-        if (!originalRequest || !isRetryableError(error)) {
-          return Promise.reject(error);
-        }
-
-        if (
-          originalRequest.paymentOperation &&
-          !originalRequest.headers
-        ) {
-          return Promise.reject(error);
-        }
-
-        const attempt = incrementRetryCount(originalRequest);
-        const delayMs = computeBackoffMs(attempt - 1, error);
-        const label = retryLabel(error);
-
-        if (_store) {
-          _store.dispatch({
-            type: "ui/setRetryStatus",
-            payload: {
-              label,
-              attempt,
-              maxAttempts: 3,
-              nextRetryAt: Date.now() + delayMs,
-            },
-          });
-        }
-
-        await sleep(delayMs);
-
-        if (_store) {
-          _store.dispatch({ type: "ui/clearRetryStatus" });
-        }
-
-        return this.api(originalRequest);
-      },
-    );
-
-    // Refresh expired authentication tokens after a 401 response.
-    this.api.interceptors.response.use(
-      (response) => response,
-      async (error) => {
-        const correlationId =
-          correlationIdForError(error) ??
-          generateCorrelationId('http');
-        (error as { correlationId?: string }).correlationId = correlationId;
-        logger.error('[ApiService] Request failed:', {
-          correlationId,
-          status: error.response?.status,
-          code: error.code,
-          method: error.config?.method,
-        });
-
-        const originalRequest = error.config as
-          | (AxiosRequestConfig & {
-              _retry?: boolean;
-              headers?: Record<string, unknown> & {
-                Authorization?: string;
-              };
-            })
-          | undefined;
-
-        if (!originalRequest) {
-          return Promise.reject(error);
-        }
-
-        // A step-up challenge is not an expired session: let the caller prompt for
-        // re-authentication instead of refreshing or logging out (#255, ADR-0006).
-        if (error.response?.data?.code === "REAUTH_REQUIRED") {
-          return Promise.reject(error);
-        }
-
-        if (
-          error.response?.status !== 401 ||
-          originalRequest._retry
-        ) {
-          const isCredentialSubmission = /\/auth\/(login|register|google-auth|reauthenticate)(?:\?|$)/.test(
-            originalRequest.url ?? "",
-          );
-          if (error.response?.status === 401 && !isCredentialSubmission) {
-            this.clearToken();
-            _store?.dispatch({ type: "auth/clearAuth" });
-
-            if (typeof window !== "undefined") {
-              window.location.href = buildLoginUrl(getCurrentPath(), "session-expired");
-              const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-              const next = getSafeApplicationPath(destination, "/chat");
-              window.location.href = `/auth/login?next=${encodeURIComponent(next)}`;
-            }
-          }
-
-          return Promise.reject(error);
-        }
-
-        originalRequest._retry = true;
-
-        try {
-          const { token: newToken } =
-            await tokenRefreshService.refreshToken(
-              this.api.defaults.baseURL as string,
-            );
-
-          this.setToken(newToken);
-
-          if (originalRequest.headers) {
-            originalRequest.headers.Authorization = `Bearer ${newToken}`;
-          }
-
-          if (_store) {
-            _store.dispatch({
-              type: "auth/setToken",
-              payload: newToken,
-            });
-          }
-
-          return this.api(originalRequest);
-        } catch (refreshError) {
-          this.clearToken();
-
-          if (_store) {
-            _store.dispatch({ type: "auth/clearAuth" });
-          }
-
-          if (typeof window !== "undefined") {
-            window.location.href = buildLoginUrl(getCurrentPath(), "session-expired");
-            const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-            const next = getSafeApplicationPath(destination, "/chat");
-            window.location.href = `/auth/login?next=${encodeURIComponent(next)}`;
-          }
-
-          return Promise.reject(refreshError);
-        }
-      },
-    );
+  constructor(client?: ApiClient) {
+    this.client = client ?? new ApiClient();
+    this.api = this.client.api;
+    this.auth = new AuthApi(this.client);
+    this.wallet = new WalletApi(this.client);
+    this.chat = new ChatApi(this.client);
+    this.contacts = new ContactsApi(this.client);
+    this.liquidity = new LiquidityApi(this.client);
+    this.audit = new AuditApi(this.client);
   }
 
   setStore(store: MinimalStore): void {
-    _store = store;
+    this.client.setStore(store);
   }
 
   getStore(): MinimalStore | null {
-    return _store;
+    return this.client.getStore();
   }
 
   setToken(token: string): void {
-    this.token = token;
-
-    if (typeof window !== "undefined") {
-      localStorage.setItem("auth_token", token);
-    }
+    this.client.setToken(token);
   }
 
   clearToken(): void {
-    this.token = null;
-
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("auth_token");
-    }
+    this.client.clearToken();
   }
 
   loadTokenFromStorage(): void {
-    if (typeof window !== "undefined") {
-      const token = localStorage.getItem("auth_token");
+    this.client.loadTokenFromStorage();
+  }
 
-      if (token) {
-        this.token = token;
-      }
-    }
+  async request<T>(config: AxiosRequestConfig): Promise<T> {
+    return this.client.request<T>(config);
   }
 
   // Authentication endpoints
@@ -578,9 +400,6 @@ export class ApiService {
     return registrationData;
   }
 
-  /**
-   * Verify current credentials without changing the active session token.
-   */
   async reauthenticate(email: string, password: string): Promise<void> {
     const response = await axios.post<LoginResponse>(
       this.api.getUri({ url: "/auth/login" }),
@@ -595,13 +414,6 @@ export class ApiService {
     );
   }
 
-  /**
-   * Authenticate a user using email and password.
-   *
-   * @param data - Login credentials containing email and password.
-   * @returns Promise resolving to `LoginResponse` containing token and user profile data.
-   * @throws {Error} Throws an Error if input validation fails or if network/auth request fails.
-   */
   async login(data: LoginRequest): Promise<LoginResponse> {
     if (!data || typeof data !== "object") {
       throw new Error("Invalid login data");
@@ -653,95 +465,34 @@ export class ApiService {
   async verifyEmail(
     token: string,
   ): Promise<ApiResponse<{ message: string }>> {
-    const response = await this.api.get<
-      ApiResponse<{ message: string }>
-    >(`/auth/verify-email/${encodeURIComponent(token)}`);
-
-    return response.data;
+    return this.auth.verifyEmail(token);
   }
 
   async resendVerification(
     email: string,
   ): Promise<ApiResponse<{ message: string }>> {
-    const response = await this.api.post<
-      ApiResponse<{ message: string }>
-    >("/auth/resend-verification", { email });
-
-    return response.data;
+    return this.auth.resendVerification(email);
   }
 
   async forgotPassword(
     email: string,
   ): Promise<ApiResponse<{ message: string }>> {
-    const response = await this.api.post<
-      ApiResponse<{ message: string }>
-    >("/auth/forgot-password", { email });
-
-    return response.data;
+    return this.auth.forgotPassword(email);
   }
 
   async resetPassword(
     token: string,
     password: string,
   ): Promise<ApiResponse<{ message: string }>> {
-    const response = await this.api.post<
-      ApiResponse<{ message: string }>
-    >(`/auth/reset-password/${encodeURIComponent(token)}`, {
-      password,
-    });
-
-    return response.data;
+    return this.auth.resetPassword(token, password);
   }
 
   async revokeOtherSessions(): Promise<{ currentSessionRevoked: boolean }> {
-    const token = this.token;
-    const response = await axios.post<
-      ApiResponse<{ currentSessionRevoked?: boolean }> | { currentSessionRevoked?: boolean }
-    >(
-      `${this.api.defaults.baseURL}/auth/sessions/revoke-others`,
-      {},
-      {
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        withCredentials: true,
-      },
-    );
-    const payload = response.data;
-    const currentSessionRevoked =
-      'data' in payload && payload.data
-        ? payload.data.currentSessionRevoked
-        : 'currentSessionRevoked' in payload
-          ? payload.currentSessionRevoked
-          : false;
-    return { currentSessionRevoked: currentSessionRevoked === true };
+    return this.auth.revokeOtherSessions();
   }
 
-  /**
-   * Logout user by invalidating backend session and purging all local auth state.
-   * Never throws errors; catches backend failures and ensures local token/storage cleanup.
-   *
-   * @returns Promise resolving when logout cleanup completes.
-   */
   async logout(): Promise<void> {
-    try {
-      await this.api.post(
-        "/auth/logout",
-        {},
-        { withCredentials: true },
-      );
-    } catch (error) {
-      console.warn(
-        "Logout request failed; clearing local state anyway.",
-        error,
-      );
-    } finally {
-      this.clearToken();
-      // Purge every user-scoped key (auth, profile, chat history, offline queue) and all
-      // session storage; device preferences stay (#256)
-      clearUserScopedStorage();
-    }
+    return this.auth.logout();
   }
 
   async refreshToken(): Promise<{ token: string }> {
@@ -762,8 +513,6 @@ export class ApiService {
     this.setToken(refreshed.token);
     return refreshed;
   }
-
-  // Protected profile endpoints
 
   async getMe(): Promise<ApiResponse<User>> {
     const response = await this.api.get<ApiResponse<User>>(
@@ -804,43 +553,20 @@ export class ApiService {
     );
   }
 
-  /**
-   * Recent sign-in activity for the current user (#257).
-   * Proposed contract: `GET /auth/activity?limit=<n>` → `SignInActivityPage`.
-   *
-   * @throws {AxiosError} 404/501 when the backend does not support activity yet.
-   */
   async getSignInActivity(limit = 20): Promise<SignInActivityPage> {
-    const response = await this.api.get<SignInActivityPage>('/auth/activity', { params: { limit } });
-    return response.data;
+    return this.auth.getSignInActivity(limit);
   }
 
-  /** Sign out another session (#257). Proposed: `DELETE /auth/sessions/:sessionId` → 204. */
   async revokeSession(sessionId: string): Promise<void> {
-    await this.api.delete(`/auth/sessions/${encodeURIComponent(sessionId)}`);
+    return this.auth.revokeSession(sessionId);
   }
 
-  /** Report an activity event as "not me" (#257). Proposed: `POST /auth/activity/:id/report` → 202. */
   async reportSignInEvent(eventId: string): Promise<void> {
-    await this.api.post(`/auth/activity/${encodeURIComponent(eventId)}/report`, {});
+    return this.auth.reportSignInEvent(eventId);
   }
 
-  /**
-   * Server-driven step-up (#255, ADR-0006): confirm the password after a `REAUTH_REQUIRED`
-   * challenge. Distinct from `reauthenticate(email, password)`, which verifies credentials
-   * for the settings page's client-side grant.
-   * Proposed contract: `POST /auth/reauthenticate` `{ password }` → `{ authenticatedAt, expiresAt }`.
-   *
-   * @param password - The user's current password. Never stored or logged.
-   * @throws {AxiosError} 401/403 when the password is wrong.
-   */
   async stepUpReauthenticate(password: string): Promise<{ authenticatedAt: string; expiresAt: string }> {
-    const response = await this.api.post<{ authenticatedAt: string; expiresAt: string }>(
-      '/auth/reauthenticate',
-      { password },
-      { withCredentials: true },
-    );
-    return response.data;
+    return this.auth.stepUpReauthenticate(password);
   }
 
   /**
@@ -888,89 +614,30 @@ export class ApiService {
     currentPassword: string,
     newPassword: string,
   ): Promise<ApiResponse<{ message: string }>> {
-    const response = await this.api.post<
-      ApiResponse<{ message: string }>
-    >("/auth/change-password", {
-      currentPassword,
-      newPassword,
-    });
-
-    return response.data;
+    return this.auth.changePassword(currentPassword, newPassword);
   }
 
-  /**
-   * Export all user data as a binary file Blob.
-   * Iterates through candidate endpoints (`/data-export`, `/data/export`, `/api/data-export`).
-   *
-   * The returned file name is parsed from the response `Content-Disposition`
-   * header and validated: path separators, control characters and malformed
-   * headers are rejected in favour of a safe fallback (#512). The MIME type is
-   * taken from the response `Content-Type` rather than assumed (#512).
-   *
-   * @param options.onProgress Called with download progress while the response
-   *   body streams in (#511). `percent` is undefined when the total size is
-   *   unknown.
-   * @param options.signal AbortSignal that cancels the in-flight request (#511).
-   * @returns Promise resolving to the export blob, a safe file name and its MIME type.
-   * @throws {Error} Throws Error if user data export endpoint is not found or fails.
-   */
-  async exportUserData(options: ExportUserDataOptions = {}): Promise<UserDataExportResult> {
-    const endpoints = [
-      "/data-export",
-      "/data/export",
-      "/api/data-export",
-    ];
-
-    for (const endpoint of endpoints) {
-      try {
-        const response = await this.api.get<Blob>(endpoint, {
-          responseType: "blob",
-          signal: options.signal,
-          onDownloadProgress: (event) => {
-            options.onProgress?.({
-              loaded: event.loaded,
-              total: event.total,
-              percent:
-                event.total && event.total > 0
-                  ? Math.min(100, Math.round((event.loaded / event.total) * 100))
-                  : undefined,
-            });
-          },
-        });
-
-        if (response.status === 200 && response.data) {
-          const headers = (response.headers ?? {}) as Record<string, unknown>;
-          const contentDisposition =
-            (headers["content-disposition"] as string | undefined) ??
-            (headers["Content-Disposition"] as string | undefined);
-          const contentType =
-            (headers["content-type"] as string | undefined) ??
-            (headers["Content-Type"] as string | undefined);
-
-          return {
-            blob: response.data,
-            fileName:
-              parseContentDispositionFilename(contentDisposition) ??
-              EXPORT_FALLBACK_FILENAME,
-            mimeType: parseExportMimeType(contentType),
-          };
-        }
-      } catch (error: unknown) {
-        if (
-          axios.isAxiosError(error) &&
-          error.response?.status === 404
-        ) {
-          continue;
-        }
-
-        throw error;
-      }
-    }
-
-    throw new Error("User data export endpoint not found.");
+  async exportUserData(): Promise<Blob> {
+    return this.auth.exportUserData();
   }
 
-  // Starknet account management
+  async getMfaStatus(): Promise<ApiResponse<MfaStatusData>> {
+    return this.auth.getMfaStatus();
+  }
+
+  async initiateMfaEnrollment(): Promise<
+    ApiResponse<MfaEnrollmentData>
+  > {
+    return this.auth.initiateMfaEnrollment();
+  }
+
+  async verifyMfaEnrollment(
+    data: MfaVerifyRequest,
+  ): Promise<ApiResponse<MfaVerifyData>> {
+    return this.auth.verifyMfaEnrollment(data);
+  }
+
+  // Wallet and Starknet management
 
   async deployAccount(): Promise<
     ApiResponse<{
@@ -978,14 +645,7 @@ export class ApiService {
       contractAddress: string;
     }>
   > {
-    const response = await this.api.post<
-      ApiResponse<{
-        transactionHash: string;
-        contractAddress: string;
-      }>
-    >("/auth/starknet/deploy");
-
-    return response.data;
+    return this.wallet.deployAccount();
   }
 
   async getBalance(): Promise<BalanceResponse> {
@@ -1008,28 +668,13 @@ export class ApiService {
       publicKey: string;
     }>
   > {
-    const response = await this.api.get<
-      ApiResponse<{
-        isDeployed: boolean;
-        isFunded: boolean;
-        address: string;
-        publicKey: string;
-      }>
-    >("/auth/starknet/status");
-
-    return response.data;
+    return this.wallet.getAccountStatus();
   }
-
-  // Automatic funding
 
   async fundAccount(): Promise<
     ApiResponse<{ transactionHash: string; amount: string }>
   > {
-    const response = await this.api.post<
-      ApiResponse<{ transactionHash: string; amount: string }>
-    >("/auth/funding/fund-account");
-
-    return response.data;
+    return this.wallet.fundAccount();
   }
 
   async getAutoFundingStats(): Promise<
@@ -1072,38 +717,8 @@ export class ApiService {
       totalAmount: string;
     }>
   > {
-    const response = await this.api.post<
-      ApiResponse<{
-        transactionHashes: string[];
-        totalAmount: string;
-      }>
-    >("/auth/funding/batch-fund", { amounts });
-
-    return response.data;
+    return this.wallet.batchFund(amounts);
   }
-
-  /**
-   * Fetch chat events emitted after `afterCursor`, oldest first, for post-reconnect resync (#277).
-   * Proposed contract: `GET /chat/events?after=<cursor>&limit=<n>` →
-   * `{ events: [{ event, cursor, data }], hasMore, nextCursor? }`.
-   *
-   * @param afterCursor - Last cursor the client acknowledged.
-   * @param limit - Page size (defaults to 100).
-   * @returns Promise resolving to one page of missed events.
-   * @throws {AxiosError} Throws if the request fails; the socket manager reports it as a resync error.
-   */
-  async getMissedChatEvents(afterCursor: string, limit = 100): Promise<MissedEventsPage> {
-    const response = await this.api.get<MissedEventsPage>('/chat/events', {
-      params: { after: afterCursor, limit },
-    });
-    return {
-      events: Array.isArray(response.data?.events) ? response.data.events : [],
-      hasMore: Boolean(response.data?.hasMore),
-      nextCursor: response.data?.nextCursor,
-    };
-  }
-
-  // Account transaction endpoints
 
   async getAccountTransactions(
     userId: string,
@@ -1177,12 +792,6 @@ export class ApiService {
     }
   }
 
-  // Payment endpoints
-  //
-  // Both call signatures are supported to avoid breaking existing callers:
-  //   sendPayment(payment, idempotencyKey) -> PaymentSubmissionResult
-  //   sendPayment(payment) -> API response envelope
-
   async sendPayment(
     payment: SendPaymentRequest,
     idempotencyKey: string,
@@ -1199,89 +808,16 @@ export class ApiService {
     | PaymentSubmissionResult
     | ApiResponse<{ paymentId: string; status: string }>
   > {
-    const paymentWithKey = payment as SendPaymentRequest & {
-      idempotencyKey?: string;
-    };
-
-    const idempotencyKey =
-      suppliedIdempotencyKey ||
-      paymentWithKey.idempotencyKey ||
-      buildPaymentIdempotencyKey(payment);
-
-    try {
-      const response = await this.api.post<
-        | PaymentSubmissionResult
-        | ApiResponse<{ paymentId: string; status: string }>
-        | ApiResponse<PaymentSubmissionResult>
-      >(
-        "/payments",
-        {
-          ...payment,
-          idempotencyKey,
-        },
-        {
-          headers: {
-            "Idempotency-Key": idempotencyKey,
-          },
-          paymentOperation: true,
-        } as PaymentRequestConfig,
-      );
-
-      const payload = response.data;
-
-      // Preserve the API envelope for the one-argument overload.
-      if (!suppliedIdempotencyKey) {
-        return payload as ApiResponse<{
-          paymentId: string;
-          status: string;
-        }>;
-      }
-
-      // The two-argument overload returns the unwrapped payment result.
-      if ("success" in payload) {
-        if (!payload.success) {
-          throw new Error(
-            payload.message || "Payment submission failed.",
-          );
-        }
-
-        return payload.data as PaymentSubmissionResult;
-      }
-
-      return payload as PaymentSubmissionResult;
-    } catch (error: unknown) {
-      if (isPaymentOutcomeUnknown(error)) {
-        throw new PaymentOutcomeUnknownError(
-          "We could not confirm whether the payment was submitted. Check its status before taking any further action.",
-        );
-      }
-
-      throw error;
+    if (suppliedIdempotencyKey) {
+      return this.wallet.sendPayment(payment, suppliedIdempotencyKey);
     }
+    return this.wallet.sendPayment(payment);
   }
 
   async getPaymentStatus(
     idempotencyKey: string,
   ): Promise<PaymentStatusResult> {
-    const response = await this.api.get<
-      PaymentStatusResult | ApiResponse<PaymentStatusResult>
-    >("/payments/status", {
-      params: { idempotencyKey },
-    });
-
-    const payload = response.data;
-
-    if ("success" in payload) {
-      if (!payload.success) {
-        throw new Error(
-          payload.message || "Payment status is unavailable.",
-        );
-      }
-
-      return payload.data;
-    }
-
-    return payload;
+    return this.wallet.getPaymentStatus(idempotencyKey);
   }
 
   // Contact management
@@ -1438,241 +974,43 @@ export class ApiService {
     data: AgentQueryRequest,
     options?: AgentStreamOptions,
   ): Promise<AgentQueryResponse> {
-    const isAbort = (error: unknown): boolean => {
-      const value = error as { code?: string; name?: string };
-
-      return (
-        value.code === "ERR_CANCELED" ||
-        value.name === "CanceledError" ||
-        value.name === "AbortError"
-      );
-    };
-
-    // First try the experimental agent service (streams partial text when supported, #261)
-    try {
-      if (agentService.isAgentConnected()) {
-        logger.debug(
-          "[ApiService] Using experimental agent service",
-        );
-
-        return await agentService.queryAgentStreaming(data, options ?? {});
-      }
-    } catch (error: unknown) {
-      // A cancelled request (Stop button / route change) must not fall through and re-send the query
-      if (isAbort(error) || options?.signal?.aborted) {
-        throw error;
-      }
-
-      logger.warn("[ApiService] Experimental agent service failed; falling back to backend:", {
-        correlationId: correlationIdForError(error) ?? data.clientRequestId,
-        code: (error as { code?: string })?.code,
-      });
-    }
-
-    try {
-      if (!data.query || data.query.trim().length === 0) {
-        throw new Error("Query cannot be empty");
-      }
-
-      logger.debug("[ApiService] Querying backend /query endpoint");
-
-      const response = await this.api.post(
-        "/query",
-        data,
-        { signal: options?.signal },
-      );
-
-      // Same envelope rules as AgentService: no defaulted success, no raw-body fallback (#275)
-      const parsed = parseAgentEnvelope(response.data);
-      if (!parsed.ok) {
-        const correlationId =
-          extractCorrelationId(response.headers) ??
-          extractCorrelationId(response.config?.headers) ??
-          data.clientRequestId ??
-          generateCorrelationId('http');
-        logger.error("[ApiService] Malformed /query response:", {
-          correlationId,
-          reason: parsed.reason,
-        });
-        return {
-          result: {
-            ...protocolErrorResult(parsed.reason),
-            diagnostics: { correlationId },
-          },
-        };
-      }
-      const correlationId =
-        extractCorrelationId(response.headers) ??
-        extractCorrelationId(response.config?.headers) ??
-        data.clientRequestId ??
-        generateCorrelationId('http');
-      return {
-        result: {
-          ...parsed.result,
-          diagnostics: { correlationId },
-        },
-      };
-    } catch (error: unknown) {
-      // A user-cancelled request (Stop button / navigation) is not a failure to report
-      if (isAbort(error)) {
-        throw error;
-      }
-
-      logger.error("[ApiService] Backend query failed:", {
-        correlationId: correlationIdForError(error) ?? data.clientRequestId,
-        status: (error as { response?: { status?: number } })?.response?.status,
-        code: (error as { code?: string })?.code,
-        method: "POST",
-      });
-
-      const errorValue = error as {
-        response?: { data?: { message?: string } };
-        message?: string;
-      };
-
-      const errorMsg =
-        errorValue.response?.data?.message ||
-        errorValue.message ||
-        "Unknown error";
-
-      // Keep timeouts distinct from connectivity failures (#274)
-      const errorKind = classifyAgentError(error);
-      const stateChanging = isStateChangingQuery(data.query);
-      const friendlyMessage = errorKind === "server" || errorKind === "unknown"
-        ? "Query failed. Please try again."
-        : agentErrorMessage(errorKind, stateChanging);
-
-      return {
-        result: {
-          success: false,
-          data: friendlyMessage,
-          error: errorMsg,
-          errorKind,
-          requestId: data.clientRequestId,
-          diagnostics: {
-            correlationId:
-              correlationIdForError(error) ??
-              data.clientRequestId ??
-              generateCorrelationId('http'),
-          },
-          stateChanging,
-          // No HTTP response means the message never reached the service (#266)
-          delivered: Boolean((error as { response?: unknown })?.response),
-        },
-      };
-    }
+    return this.chat.queryAgent(data, options);
   }
 
-  // Agent-specific methods
-
-  async getAgentStatus() {
-    try {
-      return await agentService.getStatus();
-    } catch (error) {
-      console.error('Failed to get agent status:', error);
-      // Unknown, not fabricated: no placeholder metrics or protocol states (#271)
-      const unavailable: AgentStatus = {
-        isOnline: false,
-        source: 'unavailable',
-        version: null,
-        uptime: null,
-        lastActivity: null,
-        activeConnections: null,
-        services: {},
-        health: null,
-      };
-      return unavailable;
-    }
+  async getAgentStatus(): Promise<AgentStatus> {
+    return this.chat.getAgentStatus();
   }
 
-  /**
-   * Retrieve agent capabilities with their source and freshness (#270). Never throws; an
-   * outage is reported as `availability: 'unavailable'` instead of an empty capability list.
-   *
-   * @returns Promise resolving to `AgentCapabilitiesResult`.
-   */
   async getAgentCapabilities() {
-    return agentService.getCapabilities();
+    return this.chat.getAgentCapabilities();
   }
 
   async checkAgentHealth() {
-    try {
-      return await agentService.healthCheck();
-    } catch (error) {
-      console.error("Failed to check agent health:", error);
-      throw error;
-    }
+    return this.chat.checkAgentHealth();
   }
 
   async getAgentTools() {
-    try {
-      return await agentService.getTools();
-    } catch (error) {
-      console.error("Failed to get agent tools:", error);
-      return [];
-    }
+    return this.chat.getAgentTools();
   }
 
   async executeAgentTool(
     toolName: string,
     params: Record<string, unknown>,
   ) {
-    try {
-      return await agentService.executeTool(toolName, params);
-    } catch (error) {
-      console.error(
-        `Failed to execute agent tool ${toolName}:`,
-        error,
-      );
-
-      throw error;
-    }
+    return this.chat.executeAgentTool(toolName, params);
   }
 
-  /**
-   * Retrieve stored agent memory records for a given user (#267). Never throws; returns a typed
-   * result so callers can tell an empty memory (`ok: true, entries: []`) from an outage (`ok: false`).
-   *
-   * @param userId - User ID string.
-   * @returns Promise resolving to `AgentMemoryResult`.
-   */
   async getAgentMemory(userId: string) {
-    return agentService.getMemory(userId);
+    return this.chat.getAgentMemory(userId);
   }
 
   async clearAgentMemory(userId: string): Promise<void> {
-    try {
-      await agentService.clearMemory(userId);
-    } catch (error) {
-      console.error("Failed to clear agent memory:", error);
-      throw error;
-    }
+    return this.chat.clearAgentMemory(userId);
   }
 
-  /**
-   * Fetch one page of the user's chat history, newest first, from the server (#265, #264).
-   * Proposed contract: `GET /chat/history?before=<cursor>&limit=<n>` →
-   * `{ messages: ChatMessage[], nextCursor: string | null, hasMore: boolean }`.
-   *
-   * @param query - `before` cursor from the previous page (omit for the newest page) and page size (defaults to 50, max 100).
-   * @returns Promise resolving to one page of history.
-   * @throws {AxiosError} Throws if the request fails.
-   */
   async getChatHistory(query: ChatHistoryQuery = {}): Promise<ChatHistoryPage> {
-    const limit = Math.min(Math.max(1, query.limit ?? 50), 100);
-    const params: Record<string, string | number> = { limit };
-    if (query.before) params.before = query.before;
-
-    const response = await this.api.get<ChatHistoryPage>('/chat/history', { params });
-    const data = response.data;
-    return {
-      messages: Array.isArray(data?.messages) ? data.messages : [],
-      nextCursor: typeof data?.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null,
-      hasMore: Boolean(data?.hasMore && data?.nextCursor),
-    };
+    return this.chat.getChatHistory(query);
   }
-
-  // Conversation endpoints
 
   async getConversationStats(): Promise<
     ApiResponse<{
@@ -1681,31 +1019,15 @@ export class ApiService {
       activeConversations: number;
     }>
   > {
-    const response = await this.api.get<
-      ApiResponse<{
-        totalConversations: number;
-        totalMessages: number;
-        activeConversations: number;
-      }>
-    >("/chat/stats");
-
-    return response.data;
+    return this.chat.getConversationStats();
   }
-
-  // Prompt versions
 
   async getPromptVersions(): Promise<
     | PromptVersionRecord[]
     | ApiResponse<PromptVersionRecord[]>
     | PromptVersionRecord
   > {
-    const response = await this.api.get<
-      | PromptVersionRecord[]
-      | ApiResponse<PromptVersionRecord[]>
-      | PromptVersionRecord
-    >("/versions");
-
-    return response.data;
+    return this.chat.getPromptVersions();
   }
 
   async activatePromptVersion(
@@ -1713,11 +1035,32 @@ export class ApiService {
   ): Promise<
     ApiResponse<PromptVersionRecord> | PromptVersionRecord
   > {
-    const response = await this.api.patch<
-      ApiResponse<PromptVersionRecord> | PromptVersionRecord
-    >(`/versions/${encodeURIComponent(id)}/activate`);
+    return this.chat.activatePromptVersion(id);
+  }
 
-    return response.data;
+  // Contacts endpoints
+
+  async getContacts(): Promise<ApiResponse<Contact[]>> {
+    return this.contacts.getContacts();
+  }
+
+  async createContact(
+    data: CreateContactRequest,
+  ): Promise<ApiResponse<Contact>> {
+    return this.contacts.createContact(data);
+  }
+
+  async updateContact(
+    id: string,
+    data: UpdateContactRequest,
+  ): Promise<ApiResponse<Contact>> {
+    return this.contacts.updateContact(id, data);
+  }
+
+  async deleteContact(
+    id: string,
+  ): Promise<ApiResponse<{ message: string }>> {
+    return this.contacts.deleteContact(id);
   }
 
   // Liquidity endpoints
@@ -1725,11 +1068,7 @@ export class ApiService {
   async getLiquidityStats(
     request?: LiquidityRequest,
   ): Promise<ApiResponse<LiquidityStats>> {
-    const response = await this.api.post<
-      ApiResponse<LiquidityStats>
-    >("/liquidity", request || {});
-
-    return response.data;
+    return this.liquidity.getLiquidityStats(request);
   }
 
   // Audit log endpoints
@@ -1748,12 +1087,7 @@ export class ApiService {
   async getAuditLogs(
     params: AuditLogsQueryParams = {},
   ): Promise<AuditLogsResponse> {
-    const response = await this.api.get<AuditLogsResponse>(
-      "/audit",
-      { params },
-    );
-
-    return response.data;
+    return this.audit.getAuditLogs(params);
   }
 
   /**
@@ -1763,11 +1097,7 @@ export class ApiService {
   async getAuditLogById(
     id: string,
   ): Promise<ApiResponse<AuditLogEntry>> {
-    const response = await this.api.get<
-      ApiResponse<AuditLogEntry>
-    >(`/audit/${encodeURIComponent(id)}`);
-
-    return response.data;
+    return this.audit.getAuditLogById(id);
   }
 
   /**
@@ -1777,11 +1107,7 @@ export class ApiService {
   async getAuditLogStats(): Promise<
     ApiResponse<AuditLogStats>
   > {
-    const response = await this.api.get<
-      ApiResponse<AuditLogStats>
-    >("/audit/stats");
-
-    return response.data;
+    return this.audit.getAuditLogStats();
   }
 
   /**
@@ -1791,210 +1117,13 @@ export class ApiService {
   async exportAuditLogs(
     params: AuditLogsQueryParams = {},
   ): Promise<Blob> {
-    const response = await this.api.get<Blob>("/audit/export", {
-      params,
-      responseType: "blob",
-    });
-
-    return response.data;
-  }
-
-  /**
-   * Check if an error represents a 403 Forbidden failure (#317).
-   */
-  isForbiddenError(error: unknown): boolean {
-    return isForbiddenError(error);
-  }
-
-
-  // Generic request helper
-
-  async request<T>(config: AxiosRequestConfig): Promise<T> {
-    const response = await this.api.request<T>(config);
-    return response.data;
-  }
-
-  // Stellar trustline endpoints
-
-  async fetchAccountTrustlines(
-    publicKey: string,
-  ): Promise<Trustline[]> {
-    try {
-      const response = await this.api.get<
-        ApiResponse<Trustline[]> | Trustline[]
-      >(`/account/${encodeURIComponent(publicKey)}/trustlines`);
-
-      if (Array.isArray(response.data)) {
-        return response.data;
-      }
-
-      if (
-        response.data &&
-        "data" in response.data &&
-        Array.isArray(response.data.data)
-      ) {
-        return response.data.data;
-      }
-    } catch {
-      // Fall back to the secure Horizon proxy if the backend fails.
-      try {
-        const response = await horizonFetch(
-          `/accounts/${encodeURIComponent(publicKey)}`,
-        );
-
-        if (response.ok) {
-          const accountData = await response.json();
-          const balances = Array.isArray(accountData.balances)
-            ? accountData.balances
-            : [];
-
-          return balances
-            .filter(
-              (balance: { asset_type?: string }) =>
-                balance.asset_type !== "native",
-            )
-            .map(
-              (balance: {
-                asset_code?: string;
-                asset_issuer?: string;
-                balance?: string;
-                limit?: string;
-                asset_type?: string;
-                buying_liabilities?: string;
-                selling_liabilities?: string;
-              }) => ({
-                assetCode: balance.asset_code || "",
-                assetIssuer: balance.asset_issuer || "",
-                balance: balance.balance || "0",
-                limit: balance.limit || "0",
-                assetType: balance.asset_type,
-                buyingLiabilities: balance.buying_liabilities,
-                sellingLiabilities: balance.selling_liabilities,
-              }),
-            );
-        }
-      } catch (fallbackError) {
-        logger.warn(
-          "Horizon fallback for trustlines failed",
-          fallbackError,
-        );
-      }
-    }
-
-    return [];
-  }
-
-  async addTrustline(
-    publicKey: string,
-    data: AddTrustlineRequest,
-  ): Promise<ApiResponse<Trustline> | unknown> {
-    const response = await this.api.post<
-      ApiResponse<Trustline> | Trustline
-    >(
-      `/account/${encodeURIComponent(publicKey)}/trustlines`,
-      data,
-    );
-
-    return response.data;
-  }
-
-  async removeTrustline(
-    publicKey: string,
-    assetCode: string,
-    assetIssuer: string,
-  ): Promise<ApiResponse<void> | unknown> {
-    const response = await this.api.delete<ApiResponse<void>>(
-      `/account/${encodeURIComponent(publicKey)}/trustlines`,
-      {
-        data: { assetCode, assetIssuer },
-      },
-    );
-
-    return response.data;
-  }
-
-  // Multi-factor authentication endpoints
-
-  async getMfaStatus(): Promise<ApiResponse<MfaStatusData>> {
-    try {
-      const response = await this.api.get<ApiResponse<MfaStatusData>>(
-        "/auth/mfa/status",
-      );
-
-      return response.data;
-    } catch (error: unknown) {
-      if (
-        axios.isAxiosError(error) &&
-        error.response?.status === 404
-      ) {
-        return {
-          success: false,
-          status: 404,
-          message:
-            "MFA endpoints are not currently supported by the backend service",
-        };
-      }
-
-      throw error;
-    }
-  }
-
-  async initiateMfaEnrollment(): Promise<
-    ApiResponse<MfaEnrollmentData>
-  > {
-    try {
-      const response = await this.api.post<
-        ApiResponse<MfaEnrollmentData>
-      >("/auth/mfa/enroll");
-
-      return response.data;
-    } catch (error: unknown) {
-      if (
-        axios.isAxiosError(error) &&
-        error.response?.status === 404
-      ) {
-        return {
-          success: false,
-          status: 404,
-          message:
-            "MFA enrollment is not currently supported by the backend service",
-        };
-      }
-
-      throw error;
-    }
-  }
-
-  async verifyMfaEnrollment(
-    data: MfaVerifyRequest,
-  ): Promise<ApiResponse<MfaVerifyData>> {
-    try {
-      const response = await this.api.post<
-        ApiResponse<MfaVerifyData>
-      >("/auth/mfa/verify", data);
-
-      return response.data;
-    } catch (error: unknown) {
-      if (
-        axios.isAxiosError(error) &&
-        error.response?.status === 404
-      ) {
-        return {
-          success: false,
-          status: 404,
-          message:
-            "MFA verification is not currently supported by the backend service",
-        };
-      }
-
-      throw error;
-    }
+    return this.audit.exportAuditLogs(params);
   }
 }
 
-// Singleton instance
+// Singleton instances
 
-export const apiService = new ApiService();
+export const apiService = new ApiService(apiClient);
 export default apiService;
 
 // Standalone trustline helpers
@@ -2022,25 +1151,3 @@ export const getAccountTransactions = (
   page = 1,
   limit = 10,
 ) => apiService.getAccountTransactions(userId, page, limit);
-
-/**
- * Check if an error represents a 403 Forbidden authorization failure (#317).
- *
- * Backend returns HTTP 403 when the authenticated caller lacks the required
- * admin role or permission claim (`role: "admin"`, `permissions: ["admin:audit"]`).
- * Client-side role checks are strictly for UI feedback; authorization is always
- * evaluated authoritatively by the backend.
- */
-export function isForbiddenError(error: unknown): boolean {
-  if (axios.isAxiosError(error)) {
-    return error.response?.status === 403;
-  }
-  if (error && typeof error === "object") {
-    const status =
-      (error as { status?: unknown }).status ??
-      (error as { response?: { status?: unknown } }).response?.status ??
-      (error as { statusCode?: unknown }).statusCode;
-    if (status === 403) return true;
-  }
-  return false;
-}
