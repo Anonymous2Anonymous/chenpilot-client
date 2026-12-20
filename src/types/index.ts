@@ -296,6 +296,17 @@ export interface StellarOperation {
   to?: string;
   source_account: string;
   direction?: TransactionDirection;
+  starting_balance?: string;
+  limit?: string;
+  buying_asset_code?: string;
+  selling_asset_code?: string;
+  offer_id?: string;
+  account?: string;
+  trustor?: string;
+  authorize?: boolean;
+  bump?: string;
+  function_type?: string;
+  parameters?: Record<string, unknown>;
 }
 
 export interface StellarTransaction {
