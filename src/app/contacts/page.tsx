@@ -25,6 +25,7 @@ import { BIDI_LTR_INPUT_PROPS, LtrText } from '@/components/ui/LtrText';
 import toast from 'react-hot-toast';
 import { useT } from "@/lib/i18n/useT";
 import { buildLoginUrl, getCurrentPath } from '@/utils/authRedirect';
+import { matchesContactAlias } from '@/utils/contactPreferences';
 
 export default function ContactsPage() {
   const router = useRouter();
@@ -59,10 +60,7 @@ export default function ContactsPage() {
     };
   }, [dispatch, isAuthenticated, router]);
 
-  const filteredContacts = contacts.filter(contact =>
-    contact.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    contact.address.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredContacts = contacts.filter((contact) => matchesContactAlias(contact, searchTerm));
 
   const handleCreateContact = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();

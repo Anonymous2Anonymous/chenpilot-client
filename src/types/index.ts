@@ -12,6 +12,8 @@ export interface User {
   isFunded: boolean;
   tokenType: "XLM";
   authProvider: "email" | "google";
+  /** Authentication methods linked to the account, when supplied by the API. */
+  linkedAuthMethods?: Array<"password" | "google">;
   isEmailVerified: boolean;
   role?: string;
   roles?: string[];
@@ -160,6 +162,8 @@ export interface Contact {
   defaultMemo?: string;
   /** Memo type that accompanies defaultMemo. Ignored when defaultMemo is absent. */
   defaultMemoType?: ContactMemoType;
+  /** Optional alternate names used when searching for a saved contact. */
+  aliases?: string[];
 }
 
 export interface CreateContactRequest {
@@ -169,6 +173,7 @@ export interface CreateContactRequest {
   defaultMemo?: string;
   defaultMemoType?: ContactMemoType;
   note?: string;
+  aliases?: string[];
 }
 
 export interface UpdateContactRequest {
