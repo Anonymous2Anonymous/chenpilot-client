@@ -18,6 +18,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { getLinkedAuthMethods, type LinkedAuthMethod } from '@/utils/linkedAuthMethods';
+import {
+  acknowledgeRecoveryCodes,
+  clearRecoveryCodeAcknowledgement,
+  hasAcknowledgedRecoveryCodes,
+} from '@/utils/recoveryReadiness';
 
 export type MfaFlowState =
   | 'idle' // Checking status or resting in current status
@@ -32,6 +38,9 @@ interface MfaSettingsSectionProps {
   initialEnabled?: boolean;
   email?: string;
   authProvider?: 'email' | 'google';
+  isEmailVerified?: boolean;
+  linkedAuthMethods?: readonly LinkedAuthMethod[];
+  onSecurityChange?: (label: string) => void;
 }
 
 export function MfaSettingsSection({
@@ -39,6 +48,9 @@ export function MfaSettingsSection({
   initialEnabled = false,
   email = '',
   authProvider = 'email',
+  isEmailVerified = false,
+  linkedAuthMethods = [],
+  onSecurityChange,
 }: MfaSettingsSectionProps) {
   const [isEnabled, setIsEnabled] = useState<boolean>(initialEnabled);
   const [flowState, setFlowState] = useState<MfaFlowState>('idle');
@@ -50,6 +62,7 @@ export function MfaSettingsSection({
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [verificationCode, setVerificationCode] = useState<string>('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [recoveryCodesAcknowledged, setRecoveryCodesAcknowledged] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState<boolean>(false);
   const [reauthenticationPassword, setReauthenticationPassword] = useState('');
   const [reauthenticationError, setReauthenticationError] = useState<string | null>(null);
@@ -94,6 +107,7 @@ export function MfaSettingsSection({
 
     // Check initial backend status
     let active = true;
+    setRecoveryCodesAcknowledged(hasAcknowledgedRecoveryCodes());
     setIsCheckingStatus(true);
     authService
       .getMfaStatus()
@@ -209,6 +223,9 @@ export function MfaSettingsSection({
 
       if (result.enabled) {
         setIsEnabled(true);
+        clearRecoveryCodeAcknowledgement();
+        setRecoveryCodesAcknowledged(false);
+        onSecurityChange?.('Two-factor authentication enabled');
         if (result.recoveryCodes && result.recoveryCodes.length > 0) {
           setRecoveryCodes(result.recoveryCodes);
           setFlowState('recovery_display');
@@ -278,10 +295,14 @@ export function MfaSettingsSection({
   };
 
   const handleAcknowledgeRecovery = () => {
+    acknowledgeRecoveryCodes();
+    setRecoveryCodesAcknowledged(true);
     clearSensitiveState();
     setFlowState('idle');
     toast.success('Two-factor authentication is active');
   };
+
+  const recoveryMethods = getLinkedAuthMethods({ authProvider, linkedAuthMethods });
 
   return (
     <Card className="border border-gray-800 bg-gray-900/40">
@@ -576,6 +597,25 @@ export function MfaSettingsSection({
             </Button>
           </div>
         )}
+
+        <div className="mt-5 border-t border-gray-800 pt-4">
+          <h5 className="mb-3 text-sm font-medium text-white">Recovery readiness</h5>
+          <ul className="space-y-2">
+            {[
+              { label: 'Email verified', ready: isEmailVerified },
+              { label: 'Additional sign-in method linked', ready: recoveryMethods.length > 1 },
+              { label: 'Authenticator enabled', ready: isEnabled },
+              { label: 'Recovery codes saved offline', ready: recoveryCodesAcknowledged },
+            ].map((item) => (
+              <li key={item.label} className="flex items-center justify-between gap-3 text-xs">
+                <span className={item.ready ? 'text-gray-300' : 'text-gray-400'}>{item.label}</span>
+                <span className={item.ready ? 'text-emerald-400' : 'text-amber-300'}>
+                  {item.ready ? 'Ready' : 'Not set'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
     </Card>
   );

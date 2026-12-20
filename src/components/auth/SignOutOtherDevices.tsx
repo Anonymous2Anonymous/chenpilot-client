@@ -64,7 +64,9 @@ export default function SignOutOtherDevices() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <section role="dialog" aria-modal="true" aria-labelledby="sign-out-devices-title" className="w-full max-w-md rounded-xl border border-gray-700 bg-gray-950 p-6 shadow-2xl">
             <h2 id="sign-out-devices-title" className="text-lg font-semibold text-white">Sign out of all other devices?</h2>
-            <p className="mt-3 text-sm text-gray-300">Other devices will be signed out and will need to sign in again. If this action also ends your current session, you&apos;ll be sent to sign in.</p>
+            <p className="mt-3 text-sm text-gray-300">
+              This revokes every other active session for your account, across browsers and devices, including sessions not shown in recent activity. Those sessions will need to sign in again. This browser is intended to remain signed in; if the service also revokes it, you&apos;ll be sent to sign in.
+            </p>
             <div className="mt-6 flex justify-end gap-3">
               <Button type="button" variant="ghost" onClick={() => setIsConfirming(false)} disabled={isLoading}>Cancel</Button>
               <Button type="button" variant="danger" onClick={confirmSignOut} loading={isLoading}>
