@@ -164,6 +164,8 @@ export interface Contact {
   defaultMemoType?: ContactMemoType;
   /** Optional alternate names used when searching for a saved contact. */
   aliases?: string[];
+  /** Optional list of user-defined labels or tags attached to this contact (#639). */
+  labels?: string[];
 }
 
 export interface CreateContactRequest {
@@ -174,6 +176,7 @@ export interface CreateContactRequest {
   defaultMemoType?: ContactMemoType;
   note?: string;
   aliases?: string[];
+  labels?: string[];
 }
 
 export interface UpdateContactRequest {
@@ -182,6 +185,9 @@ export interface UpdateContactRequest {
   tokenType?: TokenType;
   defaultMemo?: string;
   defaultMemoType?: ContactMemoType;
+  note?: string;
+  aliases?: string[];
+  labels?: string[];
 }
 
 /**

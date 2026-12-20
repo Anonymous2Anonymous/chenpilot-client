@@ -40,11 +40,13 @@ export default function ContactsPage() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
-  const [formData, setFormData] = useState<CreateContactRequest>({
+  const [formData, setFormData] = useState<CreateContactRequest & { labelsInput?: string }>({
     name: '',
     address: '',
     tokenType: 'XLM',
-  });
+    labels: [],
+    labelsInput: '',
+  })
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -65,10 +67,14 @@ export default function ContactsPage() {
   const handleCreateContact = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
-      await dispatch(createContact(formData)).unwrap();
+      const contactPayload = {
+        ...formData,
+        labels: formData.labelsInput ? formData.labelsInput.split(',').map(s => s.trim()).filter(Boolean) : (formData.labels || []),
+      };
+      await dispatch(createContact(contactPayload)).unwrap();
       toast.success('Contact created successfully!');
       setIsCreateModalOpen(false);
-      setFormData({ name: '', address: '', tokenType: 'XLM' });
+      setFormData({ name: '', address: '', tokenType: 'XLM', labels: [], labelsInput: '' });
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : String(error ?? 'Failed to create contact'));
     }
@@ -78,11 +84,15 @@ export default function ContactsPage() {
     event.preventDefault();
     if (!editingContact) return;
     try {
-      await dispatch(updateContact({ id: editingContact.id, data: formData })).unwrap();
+      const contactPayload = {
+        ...formData,
+        labels: formData.labelsInput ? formData.labelsInput.split(',').map(s => s.trim()).filter(Boolean) : (formData.labels || []),
+      };
+      await dispatch(updateContact({ id: editingContact.id, data: contactPayload })).unwrap();
       toast.success('Contact updated successfully!');
       setIsEditModalOpen(false);
       setEditingContact(null);
-      setFormData({ name: '', address: '', tokenType: 'XLM' });
+      setFormData({ name: '', address: '', tokenType: 'XLM', labels: [], labelsInput: '' });
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : String(error ?? 'Failed to update contact'));
     }
@@ -116,8 +126,9 @@ export default function ContactsPage() {
       address: contact.address,
       tokenType: contact.tokenType,
       note: contact.note ?? '',
+      labels: contact.labels ?? [],
+      labelsInput: (contact.labels ?? []).join(', '),
     });
-    setIsEditModalOpen(true);
   };
 
   const copyToClipboard = (text: string, label: string) => {
@@ -201,6 +212,15 @@ export default function ContactsPage() {
                       <p className="text-sm text-gray-300">
                         <LtrText>{contact.tokenType}</LtrText>
                       </p>
+                      {contact.labels && contact.labels.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {contact.labels.map((label, idx) => (
+                            <span key={idx} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-800 text-gray-300 border border-gray-700">
+                              {label}
+                            </span>
+                          ))}
+                    </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
                       <Button
@@ -312,6 +332,13 @@ export default function ContactsPage() {
             </select>
           </div>
           
+          <Input
+            label="Labels (comma-separated)"
+            placeholder="e.g. family, exchange"
+            value={formData.labelsInput || ''}
+            onChange={(e) => setFormData({ ...formData, labelsInput: e.target.value })}
+          />
+          
           <div className="flex flex-wrap justify-end gap-3 pt-4">
             <Button
               type="button"
@@ -366,6 +393,13 @@ export default function ContactsPage() {
               ))}
             </select>
           </div>
+
+          <Input
+            label="Labels (comma-separated)"
+            placeholder="e.g. family, exchange"
+            value={formData.labelsInput || ''}
+            onChange={(e) => setFormData({ ...formData, labelsInput: e.target.value })}
+          />
           
           <div className="flex flex-wrap justify-end gap-3 pt-4">
             <Button
