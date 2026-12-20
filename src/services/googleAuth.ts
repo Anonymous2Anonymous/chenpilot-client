@@ -1,9 +1,15 @@
 // Google Authentication Service
-import apiService from './api';
+import apiService from "./api";
 
 interface GoogleCredentialResponse {
   credential: string;
   select_by: string;
+}
+
+interface GooglePromptNotification {
+  isNotDisplayed(): boolean;
+  isSkippedMoment(): boolean;
+  isDismissedMoment(): boolean;
 }
 
 interface GoogleAuthConfig {
@@ -18,46 +24,61 @@ class GoogleAuthService {
   private clientId: string;
 
   constructor() {
-    this.clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
+    this.clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
   }
 
   async initialize(): Promise<void> {
-    if (this.isInitialized || typeof window === 'undefined') {
+    if (
+      this.isInitialized ||
+      typeof window === "undefined" ||
+      !document?.head
+    ) {
       return;
     }
 
     return new Promise((resolve, reject) => {
       // Load Google Identity Services script
-      const script = document.createElement('script');
-      script.src = 'https://accounts.google.com/gsi/client';
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
       script.async = true;
       script.defer = true;
-      
+
       script.onload = () => {
         if (window.google && window.google.accounts) {
           this.isInitialized = true;
           resolve();
         } else {
-          reject(new Error('Google Identity Services failed to load'));
+          reject(new Error("Google Identity Services failed to load"));
         }
       };
-      
+
       script.onerror = () => {
-        reject(new Error('Failed to load Google Identity Services script'));
+        reject(new Error("Failed to load Google Identity Services script"));
       };
-      
+
       document.head.appendChild(script);
     });
   }
 
-  async signIn(): Promise<{ success: boolean; token?: string; error?: string }> {
+  async signIn(): Promise<{
+    success: boolean;
+    token?: string;
+    error?: string;
+  }> {
     try {
+      if (!this.clientId) {
+        return { success: false, error: "Google Client ID not configured" };
+      }
+
       if (!this.isInitialized) {
         await this.initialize();
       }
 
-      if (!this.clientId) {
-        throw new Error('Google Client ID not configured');
+      if (typeof window === "undefined" || !window.google?.accounts) {
+        return {
+          success: false,
+          error: "Google Identity Services not available",
+        };
       }
 
       return new Promise((resolve) => {
@@ -67,16 +88,16 @@ class GoogleAuthService {
             try {
               // Send the credential to our backend
               const result = await apiService.googleAuth(response.credential);
-              
+
               if (result.success) {
                 resolve({ success: true, token: result.data.token });
               } else {
-                resolve({ success: false, error: result.message || 'Google authentication failed' });
+                resolve({ success: false, error: "Google sign-in failed. Please try again." });
               }
-            } catch (error: any) {
-              resolve({ 
-                success: false, 
-                error: error.message || 'Failed to authenticate with Google' 
+            } catch {
+              resolve({
+                success: false,
+                error: "Google sign-in failed. Please try again.",
               });
             }
           },
@@ -87,35 +108,52 @@ class GoogleAuthService {
         // Render the Google Sign-In button
         if (window.google && window.google.accounts) {
           window.google.accounts.id.initialize(config);
-          window.google.accounts.id.prompt();
+          window.google.accounts.id.prompt((notification) => {
+            if (
+              notification.isNotDisplayed() ||
+              notification.isSkippedMoment() ||
+              notification.isDismissedMoment()
+            ) {
+              resolve({ success: false, error: "Google sign-in was cancelled. You can try again." });
+            }
+          });
         } else {
-          resolve({ success: false, error: 'Google Identity Services not available' });
+          resolve({
+            success: false,
+            error: "Google Identity Services not available",
+          });
         }
       });
-    } catch (error: any) {
-      return { success: false, error: error.message || 'Google authentication failed' };
+    } catch {
+      return {
+        success: false,
+        error: "Google sign-in failed. Please try again.",
+      };
     }
   }
 
-  renderButton(elementId: string, options?: {
-    theme?: 'outline' | 'filled_blue' | 'filled_black';
-    size?: 'large' | 'medium' | 'small';
-    text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
-    shape?: 'rectangular' | 'pill' | 'circle' | 'square';
-    logo_alignment?: 'left' | 'center';
-    width?: number;
-  }): void {
-    if (!this.isInitialized || typeof window === 'undefined') {
-      console.error('Google Auth not initialized');
+  renderButton(
+    elementId: string,
+    options?: {
+      theme?: "outline" | "filled_blue" | "filled_black";
+      size?: "large" | "medium" | "small";
+      text?: "signin_with" | "signup_with" | "continue_with" | "signin";
+      shape?: "rectangular" | "pill" | "circle" | "square";
+      logo_alignment?: "left" | "center";
+      width?: number;
+    },
+  ): void {
+    if (!this.isInitialized || typeof window === "undefined") {
+      console.error("Google Auth not initialized");
       return;
     }
 
     const defaultOptions = {
-      theme: 'outline' as const,
-      size: 'large' as const,
-      text: 'signin_with' as const,
-      shape: 'rectangular' as const,
-      logo_alignment: 'left' as const,
+      theme: "outline" as const,
+      size: "large" as const,
+      text: "signin_with" as const,
+      shape: "rectangular" as const,
+      logo_alignment: "left" as const,
       width: 250,
       ...options,
     };
@@ -123,7 +161,7 @@ class GoogleAuthService {
     if (window.google && window.google.accounts) {
       window.google.accounts.id.renderButton(
         document.getElementById(elementId),
-        defaultOptions
+        defaultOptions,
       );
     }
   }
@@ -142,7 +180,7 @@ declare global {
       accounts: {
         id: {
           initialize: (config: GoogleAuthConfig) => void;
-          prompt: () => void;
+          prompt: (callback?: (notification: GooglePromptNotification) => void) => void;
           renderButton: (element: HTMLElement | null, options: any) => void;
           disableAutoSelect: () => void;
         };
