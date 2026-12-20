@@ -5,10 +5,11 @@ import ContactsPage from './page';
 import type { Contact } from '@/types';
 
 const mockPush = vi.fn();
+const mockReplace = vi.fn();
 const { mockGetContacts } = vi.hoisted(() => ({ mockGetContacts: vi.fn() }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
   usePathname: () => '/contacts',
 }));
 
@@ -53,7 +54,8 @@ describe('#343 — ContactsPage Component Tests', () => {
       id: 'contact-1',
       name: 'Alice Stark',
       address: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      tokenType: 'STRK' as const,
+      tokenType: 'XLM' as const,
+      labels: ['friends', 'vip'],
       createdAt: '2025-01-01T00:00:00.000Z',
       updatedAt: '2025-01-01T00:00:00.000Z',
     },
@@ -98,7 +100,7 @@ describe('#343 — ContactsPage Component Tests', () => {
     render(<ContactsPage />);
 
     expect(screen.getByText('Loading...')).toBeInTheDocument();
-    expect(mockPush).toHaveBeenCalledWith('/auth/login');
+    expect(mockReplace).toHaveBeenCalledWith('/auth/login');
   });
 
   it('renders loading indicator when contacts are loading', () => {
@@ -139,6 +141,31 @@ describe('#343 — ContactsPage Component Tests', () => {
     );
   });
 
+  it('renders contact labels/tags when present', () => {
+    render(<ContactsPage />);
+    expect(screen.getByText('friends')).toBeInTheDocument();
+    expect(screen.getByText('vip')).toBeInTheDocument();
+  });
+
+  it('names each icon-only contact action and hides its decorative icon', () => {
+    render(<ContactsPage />);
+
+    for (const contactName of ['Alice Stark', 'Bob Lumens']) {
+      const actionNames = [
+        `Edit contact ${contactName}`,
+        `Delete contact ${contactName}`,
+        `Copy full address for ${contactName}`,
+        `Show QR code for ${contactName}`,
+      ];
+
+      for (const name of actionNames) {
+        const button = screen.getByRole('button', { name });
+        expect(button).toHaveAttribute('title', name);
+        expect(button.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+      }
+    }
+  });
+
   it('aborts the contacts request when the route unmounts', async () => {
     mockGetContacts.mockImplementationOnce(
       () => new Promise(() => {}),
@@ -174,7 +201,7 @@ describe('#343 — ContactsPage Component Tests', () => {
           id: 'mock-new-id',
           name: 'Charlie New',
           address: 'GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC',
-          tokenType: 'STRK',
+          tokenType: 'XLM',
         }),
       });
 

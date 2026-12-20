@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/Card";
 import { ChatLayout } from "@/components/layout/ChatLayout";
 import apiService from "@/services/api";
 import type { PromptVersion, PromptVersionRecord } from "@/types";
+import { buildLoginUrl, getCurrentPath } from '@/utils/authRedirect';
 
 const DEFAULT_TEST_INPUT = "Help a user move idle USDC into the highest-yield low-risk strategy.";
 const DEFAULT_VARIABLES = JSON.stringify(
@@ -130,7 +131,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!isAuthenticated) {
-      router.push('/auth/login');
+      router.replace(buildLoginUrl(getCurrentPath()));
       return;
     }
     dispatch(loadUser());
@@ -171,7 +172,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!isAuthenticated) {
-      router.push("/auth/login");
+      router.replace(buildLoginUrl(getCurrentPath()));
       return;
     }
     void loadVersions();
@@ -284,6 +285,16 @@ export default function DashboardPage() {
             <h1 className="text-3xl font-semibold">Prompt version dashboard</h1>
             <p className="mt-2 text-sm text-slate-300">
               Review or promote prompt versions for {user?.name ?? "your account"}.
+            </p>
+            <p className="mt-2 text-xs text-slate-400" role="status" aria-live="polite">
+              Signed-in session active · Account history last synced:{" "}
+              {transactions.lastUpdatedAt ? (
+                <time dateTime={transactions.lastUpdatedAt}>
+                  {new Date(transactions.lastUpdatedAt).toLocaleString()}
+                </time>
+              ) : (
+                "not synced yet"
+              )}
             </p>
           </section>
 

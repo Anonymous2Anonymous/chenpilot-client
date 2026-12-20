@@ -63,8 +63,9 @@ export default function RichMediaPreview({ content }: RichMediaPreviewProps) {
             onClick={() => setDismissed(true)}
             className="absolute top-2 right-2 z-10 p-1 bg-black/50 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
             title="Dismiss preview"
+            aria-label="Dismiss media preview"
           >
-            <X className="h-3 w-3 text-white" />
+            <X aria-hidden="true" className="h-3 w-3 text-white" />
           </button>
 
           {media.type === 'image' && (
@@ -85,8 +86,9 @@ export default function RichMediaPreview({ content }: RichMediaPreviewProps) {
                 rel="noopener noreferrer"
                 className="absolute bottom-2 right-2 p-2 bg-black/50 rounded-full hover:bg-black/70 transition-colors"
                 title="Open in new tab"
+                aria-label="Open image in new tab"
               >
-                <ExternalLink className="h-4 w-4 text-white" />
+                <ExternalLink aria-hidden="true" className="h-4 w-4 text-white" />
               </a>
             </div>
           )}
@@ -110,7 +112,7 @@ export default function RichMediaPreview({ content }: RichMediaPreviewProps) {
               className="flex items-center gap-3 p-3 hover:bg-gray-700/50 transition-colors"
             >
               <div className="p-2 bg-purple-500/20 rounded-lg">
-                <ExternalLink className="h-4 w-4 text-purple-400" />
+                <ExternalLink aria-hidden="true" className="h-4 w-4 text-purple-400" />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-white truncate">

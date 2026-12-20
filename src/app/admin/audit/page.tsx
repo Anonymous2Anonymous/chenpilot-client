@@ -6,8 +6,9 @@ import { useAppSelector } from '@/store';
 import { ChatLayout } from '@/components/layout/ChatLayout';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import apiService from '@/services/api';
+import apiService, { isForbiddenError } from '@/services/api';
 import { formatRelativeTime, formatAddress } from '@/utils/format';
+
 import {
   AuditLogEntry,
   AuditLogsQueryParams,
@@ -46,6 +47,12 @@ import {
   Copy,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import {
+  DEFAULT_AUDIT_URL_STATE,
+  parseAuditUrlState,
+  serializeAuditUrlState,
+  type AuditUrlState,
+} from './auditUrlState';
 
 // ─── Severity Badge ───────────────────────────────────────────────────────────
 
@@ -210,11 +217,11 @@ function AuditDetailModal({
             <p className="text-xs text-gray-400 mb-1">Timestamp</p>
             <div className="flex items-center space-x-2">
               <Clock className="h-4 w-4 text-gray-500" />
-              <span className="text-sm text-white">{new Date(entry.timestamp).toLocaleString()}</span>
+              <span className="text-sm text-white">{new Date(entry.timestamp).toLocaleString(getFormattingLocale('date'))}</span>
             </div>
             {entry.createdAt !== entry.timestamp && (
               <p className="text-xs text-gray-500 mt-1">
-                Created: {new Date(entry.createdAt).toLocaleString()}
+                Created: {new Date(entry.createdAt).toLocaleString(getFormattingLocale('date'))}
               </p>
             )}
           </div>
@@ -254,9 +261,16 @@ function AuditDetailModal({
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
+export type AuditAccessState = 'loading' | 'authorized' | 'forbidden' | 'service_error';
+
 export default function AdminAuditLogsPage() {
   const router = useRouter();
   const { user, isAuthenticated } = useAppSelector((state) => state.auth);
+
+  // Access and authorization state
+  const [accessState, setAccessState] = useState<AuditAccessState>('loading');
+  const [forbiddenMessage, setForbiddenMessage] = useState<string | null>(null);
+  const [serviceErrorMessage, setServiceErrorMessage] = useState<string | null>(null);
 
   // Data state
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
@@ -266,15 +280,36 @@ export default function AdminAuditLogsPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Pagination state
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(25);
+  const [urlState, setUrlState] = useState<AuditUrlState>(() =>
+    typeof window === 'undefined'
+      ? DEFAULT_AUDIT_URL_STATE
+      : parseAuditUrlState(window.location.search),
+  );
+  const {
+    page,
+    limit,
+    action: filterAction,
+    severity: filterSeverity,
+    status: filterStatus,
+    search: shareableSearch,
+    startDate,
+    endDate,
+  } = urlState;
+  const setPage = (next: number | ((current: number) => number)) =>
+    setUrlState((current) => ({
+      ...current,
+      page: typeof next === 'function' ? next(current.page) : next,
+    }));
+  const setLimit = (next: number) => setUrlState((current) => ({ ...current, limit: next }));
+  const setFilterAction = (next: AuditAction | '') => setUrlState((current) => ({ ...current, action: next }));
+  const setFilterSeverity = (next: AuditSeverity | '') => setUrlState((current) => ({ ...current, severity: next }));
+  const setFilterStatus = (next: 'success' | 'failure' | 'pending' | '') => setUrlState((current) => ({ ...current, status: next }));
+  const setStartDate = (next: string) => setUrlState((current) => ({ ...current, startDate: next }));
+  const setEndDate = (next: string) => setUrlState((current) => ({ ...current, endDate: next }));
 
   // Search & filter state
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [filterAction, setFilterAction] = useState<AuditAction | ''>('');
-  const [filterSeverity, setFilterSeverity] = useState<AuditSeverity | ''>('');
-  const [filterStatus, setFilterStatus] = useState<'success' | 'failure' | 'pending' | ''>('');
+  const [search, setSearch] = useState(shareableSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(shareableSearch);
 
   // Sort state
   const [sortBy, setSortBy] = useState<'timestamp' | 'action' | 'userEmail' | 'severity'>('timestamp');
@@ -285,19 +320,39 @@ export default function AdminAuditLogsPage() {
 
   // Debounce search input
   useEffect(() => {
+    if (search === debouncedSearch) return;
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
       setPage(1);
+      setUrlState((current) => ({ ...current, search }));
     }, 400);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, debouncedSearch]);
+
+  useEffect(() => {
+    setSearch(shareableSearch);
+    setDebouncedSearch(shareableSearch);
+  }, [shareableSearch]);
 
   // Redirect if not authenticated
   useEffect(() => {
     if (!isAuthenticated) {
-      router.push('/auth/login');
+      router.replace(buildLoginUrl(getCurrentPath()));
     }
   }, [isAuthenticated, router]);
+
+  useEffect(() => {
+    const syncFromUrl = () => setUrlState(parseAuditUrlState(window.location.search));
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
+  useEffect(() => {
+    const query = serializeAuditUrlState(urlState);
+    const nextUrl = `${window.location.pathname}${query}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) window.history.replaceState(window.history.state, '', nextUrl);
+  }, [urlState]);
 
   // Build query params
   const queryParams = useMemo<AuditLogsQueryParams>(() => {
@@ -311,10 +366,12 @@ export default function AdminAuditLogsPage() {
     if (filterAction) params.action = filterAction as AuditAction;
     if (filterSeverity) params.severity = filterSeverity as AuditSeverity;
     if (filterStatus) params.status = filterStatus as 'success' | 'failure' | 'pending';
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
     return params;
-  }, [page, limit, debouncedSearch, filterAction, filterSeverity, filterStatus, sortBy, sortOrder]);
+  }, [page, limit, debouncedSearch, filterAction, filterSeverity, filterStatus, startDate, endDate, sortBy, sortOrder]);
 
-  // Fetch audit logs
+  // Fetch audit logs - coordinates with backend authorization contract (#317)
   const fetchLogs = useCallback(async () => {
     if (!isAuthenticated) return;
     setIsLoading(true);
@@ -323,23 +380,47 @@ export default function AdminAuditLogsPage() {
     try {
       const response = await apiService.getAuditLogs(queryParams);
       if (response.success) {
+        const lastPage = Math.max(1, response.data.totalPages);
+        if (page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
         setLogs(response.data.logs);
         setTotal(response.data.total);
         setTotalPages(response.data.totalPages);
+        setAccessState('authorized');
+        setForbiddenMessage(null);
+        setServiceErrorMessage(null);
+      } else if (response.status === 403 || isForbiddenError(response)) {
+        setAccessState('forbidden');
+        setForbiddenMessage(response.message || 'Forbidden: Administrator privileges required.');
       } else {
-        setError(response.message || 'Failed to fetch audit logs');
+        const msg = response.message || 'Failed to fetch audit logs';
+        setError(msg);
+        setServiceErrorMessage(msg);
+        setAccessState((prev) => (prev === 'authorized' ? 'authorized' : 'service_error'));
       }
-    } catch (err) {
+    } catch (err: unknown) {
       console.error('[AdminAuditLogs] Failed to fetch logs:', err);
-      // Fall back to mock data for development
-      setLogs(generateMockLogs());
-      setTotal(100);
-      setTotalPages(4);
-      toast.error('Could not connect to server. Showing sample data.');
+      if (isForbiddenError(err)) {
+        setAccessState('forbidden');
+        const msg =
+          (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+          'Forbidden: You do not have the required administrator role or permissions to view audit logs.';
+        setForbiddenMessage(msg);
+      } else {
+        const msg =
+          (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+          (err instanceof Error ? err.message : 'Could not connect to the audit service.');
+        setError(msg);
+        setServiceErrorMessage(msg);
+        setAccessState((prev) => (prev === 'authorized' ? 'authorized' : 'service_error'));
+        toast.error('Could not connect to server.');
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [isAuthenticated, queryParams]);
+  }, [isAuthenticated, page, queryParams]);
 
   // Fetch on mount and when params change
   useEffect(() => {
@@ -393,6 +474,150 @@ export default function AdminAuditLogsPage() {
           <p className="mt-4 text-gray-400">Authenticating...</p>
         </div>
       </div>
+    );
+  }
+
+  // Distinct loading state (#317)
+  if (accessState === 'loading') {
+    return (
+      <ChatLayout>
+        <div className="h-full flex flex-col items-center justify-center bg-black text-white p-6 relative">
+          <div className="text-center max-w-md" role="status" aria-live="polite">
+            <div className="relative mx-auto mb-4 w-16 h-16 flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-2 border-blue-500/20 animate-ping" />
+              <div className="h-12 w-12 rounded-full border-2 border-blue-500 border-t-transparent animate-spin flex items-center justify-center" />
+              <ShieldAlert className="h-6 w-6 text-blue-400 absolute" />
+            </div>
+            <h2 className="text-xl font-bold text-white mb-2">Verifying Admin Access</h2>
+            <p className="text-sm text-gray-400">
+              Coordinating with backend authorization service and verifying administrative credentials...
+            </p>
+          </div>
+        </div>
+      </ChatLayout>
+    );
+  }
+
+  // Distinct forbidden state with role-aware access feedback (#317)
+  if (accessState === 'forbidden') {
+    const userRoleDisplay = user?.role || (user?.roles?.length ? user.roles.join(', ') : 'Standard User');
+    return (
+      <ChatLayout>
+        <div
+          className="h-full flex flex-col items-center justify-center bg-black text-white p-6 relative overflow-y-auto"
+          role="alert"
+          data-testid="audit-forbidden-state"
+        >
+          <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.02)_1px,transparent_1px)] bg-[size:50px_50px]" />
+          <div className="relative z-10 max-w-lg w-full bg-gray-900/90 border border-red-500/40 rounded-2xl p-8 shadow-2xl space-y-6 backdrop-blur">
+            <div className="mx-auto w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400">
+              <ShieldAlert className="h-8 w-8" />
+            </div>
+
+            <div className="text-center space-y-1">
+              <h2 className="text-2xl font-bold text-white">Access Denied</h2>
+              <p className="text-sm text-red-400 font-medium">Administrator Privileges Required</p>
+            </div>
+
+            <p className="text-sm text-gray-400 text-center">
+              {forbiddenMessage ||
+                'The Admin Audit Log is a privileged security surface. Your account lacks the required role or permission claim to access this resource.'}
+            </p>
+
+            {/* Role-aware feedback panel */}
+            <div className="p-4 bg-gray-800/60 rounded-xl border border-gray-700/60 space-y-2.5 text-xs">
+              <div className="flex justify-between items-center py-1 border-b border-gray-700/40">
+                <span className="text-gray-400">Authenticated User</span>
+                <span className="text-white font-mono truncate max-w-[220px]" title={user?.email}>
+                  {user?.email || 'Authenticated User'}
+                </span>
+              </div>
+              <div className="flex justify-between items-center py-1 border-b border-gray-700/40">
+                <span className="text-gray-400">Detected Role</span>
+                <span className="text-yellow-400 font-semibold uppercase tracking-wider">{userRoleDisplay}</span>
+              </div>
+              <div className="flex justify-between items-center py-1 border-b border-gray-700/40">
+                <span className="text-gray-400">Required Role Claim</span>
+                <span className="text-red-300 font-mono">admin</span>
+              </div>
+              <div className="flex justify-between items-center py-1 border-b border-gray-700/40">
+                <span className="text-gray-400">Required Permission</span>
+                <span className="text-red-300 font-mono">admin:audit</span>
+              </div>
+              <div className="pt-2 text-gray-500 text-[11px] leading-relaxed">
+                <strong className="text-gray-400 font-medium">Authorization Boundary: </strong>
+                Client-side role checks are advisory only and never substitute for server authorization. Access is verified authoritatively by the backend API (HTTP 403 Forbidden).
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <Button
+                variant="primary"
+                className="flex-1"
+                onClick={() => router.push('/chat')}
+              >
+                Return to Chat
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => fetchLogs()}
+                disabled={isLoading}
+              >
+                <RefreshCw className={`h-4 w-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
+                Re-check Access
+              </Button>
+            </div>
+          </div>
+        </div>
+      </ChatLayout>
+    );
+  }
+
+  // Distinct service-error state (#317)
+  if (accessState === 'service_error') {
+    return (
+      <ChatLayout>
+        <div
+          className="h-full flex flex-col items-center justify-center bg-black text-white p-6 relative overflow-y-auto"
+          role="alert"
+          data-testid="audit-service-error-state"
+        >
+          <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.02)_1px,transparent_1px)] bg-[size:50px_50px]" />
+          <div className="relative z-10 max-w-lg w-full bg-gray-900/90 border border-gray-800 rounded-2xl p-8 shadow-2xl space-y-6 backdrop-blur">
+            <div className="mx-auto w-16 h-16 rounded-full bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-center text-yellow-400">
+              <AlertCircle className="h-8 w-8" />
+            </div>
+
+            <div className="text-center space-y-1">
+              <h2 className="text-2xl font-bold text-white">Service Error</h2>
+              <p className="text-sm text-yellow-400/90 font-medium">Unable to Load Audit Logs</p>
+            </div>
+
+            <p className="text-sm text-gray-400 text-center">
+              {serviceErrorMessage ||
+                'An unexpected error occurred while communicating with the audit log service. Please check your connection and try again.'}
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <Button
+                variant="primary"
+                className="flex-1"
+                onClick={() => fetchLogs()}
+                disabled={isLoading}
+              >
+                <RefreshCw className={`h-4 w-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
+                Retry Request
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => router.push('/chat')}
+              >
+                Return to Chat
+              </Button>
+            </div>
+          </div>
+        </div>
+      </ChatLayout>
     );
   }
 
@@ -459,9 +684,10 @@ export default function AdminAuditLogsPage() {
                     <select
                       value={filterAction}
                       onChange={(e) => { setFilterAction(e.target.value as AuditAction | ''); setPage(1); }}
+                      aria-label="Event type"
                       className="bg-gray-800/50 border border-gray-700 rounded-lg pl-10 pr-8 py-2 text-sm text-white appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-colors min-w-[160px]"
                     >
-                      <option value="">All Actions</option>
+                      <option value="">All Event Types</option>
                       <optgroup label="User">
                         <option value="user.login">Login</option>
                         <option value="user.logout">Logout</option>
@@ -485,6 +711,29 @@ export default function AdminAuditLogsPage() {
                       </optgroup>
                     </select>
                   </div>
+
+                  <label className="flex flex-col gap-1 text-xs text-gray-400">
+                    From
+                    <input
+                      aria-label="Audit start date"
+                      type="date"
+                      value={startDate}
+                      max={endDate || undefined}
+                      onChange={(event) => { setStartDate(event.target.value); setPage(1); }}
+                      className="bg-gray-800/50 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs text-gray-400">
+                    To
+                    <input
+                      aria-label="Audit end date"
+                      type="date"
+                      value={endDate}
+                      min={startDate || undefined}
+                      onChange={(event) => { setEndDate(event.target.value); setPage(1); }}
+                      className="bg-gray-800/50 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+                    />
+                  </label>
 
                   {/* Severity filter */}
                   <select
@@ -568,20 +817,24 @@ export default function AdminAuditLogsPage() {
                       <FileText className="h-12 w-12 text-gray-600 mx-auto mb-4" />
                       <h3 className="text-lg font-medium text-gray-400 mb-2">No audit logs found</h3>
                       <p className="text-gray-500 text-sm mb-4">
-                        {debouncedSearch || filterAction || filterSeverity || filterStatus
+                        {debouncedSearch || filterAction || filterSeverity || filterStatus || startDate || endDate
                           ? 'Try adjusting your search filters.'
                           : 'No activity has been recorded yet.'}
                       </p>
-                      {(debouncedSearch || filterAction || filterSeverity || filterStatus) && (
+                      {(debouncedSearch || filterAction || filterSeverity || filterStatus || startDate || endDate) && (
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => {
                             setSearch('');
                             setDebouncedSearch('');
+                            setUrlState((current) => ({ ...current, search: '' }));
                             setFilterAction('');
                             setFilterSeverity('');
                             setFilterStatus('');
+                            setStartDate('');
+                            setEndDate('');
+                            setPage(1);
                           }}
                         >
                           Clear Filters
@@ -677,7 +930,7 @@ export default function AdminAuditLogsPage() {
                                   <td className="px-4 py-3 whitespace-nowrap">
                                     <div className="flex items-center space-x-2">
                                       <Clock className="h-3.5 w-3.5 text-gray-500 flex-shrink-0" />
-                                      <span className="text-sm text-gray-300" title={new Date(entry.timestamp).toLocaleString()}>
+                                      <span className="text-sm text-gray-300" title={new Date(entry.timestamp).toLocaleString(getFormattingLocale('date'))}>
                                         {formatRelativeTime(entry.timestamp)}
                                       </span>
                                     </div>

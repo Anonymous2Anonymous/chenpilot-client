@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import { ChatMessage } from "@/types";
-import { Copy, Check, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Bookmark, Copy, Check, Columns2, GitBranch, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import ExecutionTrace from "./ExecutionTrace";
 import { useAppDispatch } from "@/store";
@@ -14,6 +14,10 @@ import { setMessageFeedback } from "@/store/slices/chatSlice";
 import { submitFeedback } from "@/services/feedbackService";
 import type { MessageFeedback } from "@/types";
 import { MessageTranslation } from "./MessageTranslation";
+import { SourceReferences } from "./SourceReferences";
+import { ContinueResponseNotice } from "./ContinueResponseNotice";
+import { ResponseVersionSwitcher } from "./ResponseVersionSwitcher";
+import { getActiveVersionIndex, getResponseVersions } from "@/utils/responseVersions";
 
 type DataRecord = Record<string, unknown>;
 
@@ -108,6 +112,21 @@ interface AgentMessageProps {
   onReply?: (messageId: string) => void;
   onRegenerate?: () => void;
   canRegenerate?: boolean;
+  /** Whether this response is selected for side-by-side comparison (#675). */
+  selectedForComparison?: boolean;
+  /** Toggle selection for comparison; the Compare action is hidden when omitted (#675). */
+  onToggleCompare?: (messageId: string) => void;
+  /** Continue a truncated reply (#677); the action is hidden when omitted. */
+  onContinue?: (messageId: string) => void;
+  /** This reply is being continued right now (#677). */
+  isContinuing?: boolean;
+  /** Disable continue / version switching while another request runs. */
+  isBusy?: boolean;
+  /** Show another regenerated version of this reply (#678); the switcher is hidden when omitted. */
+  onSelectVersion?: (messageId: string, index: number) => void;
+  isBookmarked?: boolean;
+  onToggleBookmark?: (message: ChatMessage) => void;
+  onBranch?: (messageId: string) => void;
 }
 
 export default function AgentMessage({
@@ -116,7 +135,18 @@ export default function AgentMessage({
   onReply,
   onRegenerate,
   canRegenerate = false,
+  selectedForComparison = false,
+  onToggleCompare,
+  onContinue,
+  isContinuing = false,
+  isBusy = false,
+  onSelectVersion,
+  isBookmarked = false,
+  onToggleBookmark,
+  onBranch,
 }: AgentMessageProps) {
+  const versionCount = getResponseVersions(message).length;
+  const activeVersion = getActiveVersionIndex(message);
   const [copied, setCopied] = useState(false);
   const [showFeedbackComment, setShowFeedbackComment] = useState(false);
   const [feedbackComment, setFeedbackComment] = useState("");
@@ -449,19 +479,62 @@ export default function AgentMessage({
         <ExecutionTrace trace={message.metadata.executionTrace} />
       )}
 
+      {/* Backend-provided citations (#674) */}
+      <SourceReferences sources={message.metadata?.sources} />
+
       {message.metadata?.status === "cancelled" && (
         <p className="mt-2 text-xs text-amber-400">cancelled</p>
+      )}
+
+      {/* Backend-reported truncation (#677) */}
+      {onContinue && message.metadata?.truncated && (
+        <ContinueResponseNotice
+          onContinue={() => onContinue(message.id)}
+          isContinuing={isContinuing}
+          disabled={isBusy}
+        />
       )}
 
       <div className="mt-2 flex items-center space-x-3">
         <button
           type="button"
           onClick={handleCopy}
+          aria-label={copied ? "Response copied" : "Copy response"}
+          title={copied ? "Response copied" : "Copy response"}
           className="flex items-center space-x-1 text-xs text-gray-400 hover:text-white"
         >
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? (
+            <Check aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
+        {onToggleBookmark && (
+          <button
+            type="button"
+            aria-pressed={isBookmarked}
+            aria-label={isBookmarked ? "Remove saved message" : "Save message"}
+            title={isBookmarked ? "Remove saved message" : "Save message"}
+            onClick={() => onToggleBookmark(message)}
+            className={`flex items-center space-x-1 text-xs hover:text-white ${isBookmarked ? "text-amber-300" : "text-gray-400"}`}
+          >
+            <Bookmark aria-hidden="true" className={`h-3.5 w-3.5 ${isBookmarked ? "fill-current" : ""}`} />
+            <span>{isBookmarked ? "Saved" : "Save"}</span>
+          </button>
+        )}
+        {onBranch && (
+          <button
+            type="button"
+            onClick={() => onBranch(message.id)}
+            aria-label="Branch from this message"
+            title="Branch from this message"
+            className="flex items-center space-x-1 text-xs text-gray-400 hover:text-white"
+          >
+            <GitBranch aria-hidden="true" className="h-3.5 w-3.5" />
+            <span>Branch</span>
+          </button>
+        )}
         <button
           type="button"
           aria-label="Helpful"
@@ -471,7 +544,7 @@ export default function AgentMessage({
             message.metadata?.feedback?.rating === "up" ? "text-green-400" : "text-gray-400"
           }`}
         >
-          <ThumbsUp className="h-3.5 w-3.5" />
+          <ThumbsUp aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Helpful</span>
         </button>
         <button
@@ -483,18 +556,42 @@ export default function AgentMessage({
             message.metadata?.feedback?.rating === "down" ? "text-red-400" : "text-gray-400"
           }`}
         >
-          <ThumbsDown className="h-3.5 w-3.5" />
+          <ThumbsDown aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Not helpful</span>
         </button>
         <button
           type="button"
           onClick={onRegenerate}
           disabled={!canRegenerate}
+          aria-label="Regenerate response"
+          title="Regenerate response"
           className="flex items-center space-x-1 text-xs text-gray-400 hover:text-white disabled:opacity-40 disabled:hover:text-gray-400"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
+          <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Regenerate</span>
         </button>
+        {onSelectVersion && (
+          <ResponseVersionSwitcher
+            activeIndex={activeVersion}
+            total={versionCount}
+            disabled={isBusy}
+            onSelect={(index) => onSelectVersion(message.id, index)}
+          />
+        )}
+        {onToggleCompare && (
+          <button
+            type="button"
+            aria-pressed={selectedForComparison}
+            aria-label={selectedForComparison ? "Remove from comparison" : "Select to compare"}
+            onClick={() => onToggleCompare(message.id)}
+            className={`flex items-center space-x-1 text-xs hover:text-white ${
+              selectedForComparison ? "text-purple-300" : "text-gray-400"
+            }`}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+            <span>{selectedForComparison ? "Selected" : "Compare"}</span>
+          </button>
+        )}
         {onReply && message.replyCount ? (
           <button
             type="button"

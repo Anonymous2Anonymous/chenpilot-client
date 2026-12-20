@@ -45,6 +45,7 @@ const respond = (capabilities: Record<string, boolean> = {}) =>
 describe('SignInActivity (#257)', () => {
   beforeEach(() => {
     Object.values(api).forEach((fn) => fn.mockReset());
+    localStorage.removeItem('trusted_session_labels');
   });
 
   it('shows date, approximate device and outcome without IP addresses by default', async () => {
@@ -62,6 +63,25 @@ describe('SignInActivity (#257)', () => {
     for (const ip of ['203.0.113', '198.51.100', '192.0.2']) {
       expect(container.textContent).not.toContain(ip);
     }
+  });
+
+  it('filters sign-in events by outcome and local date range', async () => {
+    respond();
+    render(<SignInActivity />);
+    await screen.findAllByTestId('activity-event');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter sign-in activity by outcome' }), {
+      target: { value: 'failure' },
+    });
+    fireEvent.change(screen.getByLabelText('Filter sign-in activity from date'), {
+      target: { value: '2026-10-18' },
+    });
+    fireEvent.change(screen.getByLabelText('Filter sign-in activity through date'), {
+      target: { value: '2026-10-18' },
+    });
+
+    expect(screen.getAllByTestId('activity-event')).toHaveLength(1);
+    expect(screen.getByText('failed')).toBeInTheDocument();
   });
 
   it('reveals only coarsened network details on request', async () => {
@@ -92,9 +112,27 @@ describe('SignInActivity (#257)', () => {
 
     expect(within(rows[0]).queryByRole('button', { name: /Sign out session/ })).not.toBeInTheDocument();
     fireEvent.click(within(rows[1]).getByRole('button', { name: 'Sign out session' }));
+    expect(api.revokeSession).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Sign out this browser session?' })).toHaveTextContent(/Edge on Windows/);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out this session' }));
 
     await waitFor(() => expect(api.revokeSession).toHaveBeenCalledWith('s-other'));
     expect(await within(rows[1]).findByRole('button', { name: 'Signed out' })).toBeDisabled();
+  });
+
+  it('saves a user label locally without adding device metadata to the service request', async () => {
+    respond();
+    render(<SignInActivity />);
+    const rows = await screen.findAllByTestId('activity-event');
+
+    fireEvent.click(within(rows[1]).getByText('Name this browser session'));
+    fireEvent.change(within(rows[1]).getByRole('textbox', { name: 'Label Edge on Windows session' }), {
+      target: { value: 'Personal laptop' },
+    });
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Save label' }));
+
+    expect(within(rows[1]).getByText('Saved label: Personal laptop')).toBeInTheDocument();
+    expect(localStorage.getItem('trusted_session_labels')).toContain('Personal laptop');
   });
 
   it('reports unfamiliar activity', async () => {

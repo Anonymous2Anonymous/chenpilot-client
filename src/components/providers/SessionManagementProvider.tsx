@@ -9,11 +9,12 @@ interface SessionManagementProviderProps {
 }
 
 export function SessionManagementProvider({ children }: SessionManagementProviderProps) {
-  // Initialize session management
-  useSessionManagement();
+  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+
+  // Initialize the session only for authenticated users.
+  useSessionManagement(isAuthenticated);
 
   // Track user activity and reset inactivity timer
-  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
   useActivityTracking(isAuthenticated);
 
   return <>{children}</>;

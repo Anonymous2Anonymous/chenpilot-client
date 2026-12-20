@@ -167,4 +167,22 @@ describe('AgentService streaming (#261)', () => {
     expect(res.reader.cancel).toHaveBeenCalled();
     expect(mockInstance.post).not.toHaveBeenCalled();
   });
+
+  it('reports sanitized tool activity without names or payloads (#679)', async () => {
+    const service = await freshService();
+    fetchMock.mockResolvedValue(streamResponse([
+      sse('tool', { category: 'wallet', status: 'started', name: 'get_balance', args: { address: 'GABC' } }),
+      sse('tool', { category: 'internal_admin', status: 'started' }),
+      sse('tool', { category: 'wallet', status: 'completed', result: { balance: '100' } }),
+      sse('final', { result: { success: true, data: 'Your balance is 100 XLM' } }),
+    ]));
+    const onToolActivity = vi.fn();
+
+    await service.queryAgentStreaming({ userId: 'u1', query: 'balance?' }, { onToolActivity });
+
+    expect(onToolActivity.mock.calls.map(([activity]) => activity)).toEqual([
+      { category: 'wallet', status: 'running' },
+      { category: 'wallet', status: 'completed' },
+    ]);
+  });
 });

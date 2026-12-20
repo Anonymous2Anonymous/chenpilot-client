@@ -2,12 +2,13 @@
 
 import React, { FormEvent, useEffect, useState } from "react";
 import { useAppDispatch, useAppSelector } from "@/store";
-import { fetchProfile, logout } from "@/store/slices/authSlice";
+import { fetchProfile, logout, updateProfile } from "@/store/slices/authSlice";
 import { SignInActivity } from "@/components/settings/SignInActivity";
 import { useReauthPrompt } from "@/components/auth/ReauthDialog";
 import { withRecentAuth } from "@/services/auth.service";
 import { describeSensitiveActionError } from "@/utils/sensitiveActionErrors";
-import { setLanguage, setTheme, setTranslationLanguage } from "@/store/slices/uiSlice";
+import { setLanguage, setTheme, setTranslationLanguage, setLocalePreferences } from "@/store/slices/uiSlice";
+import { SUPPORTED_FORMAT_LOCALES, type LocaleKind, type LocalePreferences } from "@/lib/i18n/localePreference";
 import { SettingsSectionNav } from "@/components/settings/SettingsSectionNav";
 import { TRANSLATION_LANGUAGE_NAMES, TranslationLanguage } from "@/lib/translation";
 import { ChatLayout } from "@/components/layout/ChatLayout";
@@ -27,6 +28,8 @@ import { PasswordStrengthMeter } from "@/components/auth/(register)/passwordStre
 import { changePasswordSchema } from "@/utils/validation";
 import { NotificationPermissionStatus } from "@/components/settings/NotificationPermissionStatus";
 import { NotificationPreferencesSection } from "@/components/settings/NotificationPreferencesSection";
+import { Modal } from "@/components/ui/Modal";
+import { AccountSetupChecklist } from "@/components/settings/AccountSetupChecklist";
 
 export default function SettingsPage() {
   const dispatch = useAppDispatch();
@@ -34,10 +37,11 @@ export default function SettingsPage() {
   const { isAuthenticated, user, isLoading } = useAppSelector(
     (state) => state.auth
   );
-  const { mode: themeMode, language, translationLanguage } = useAppSelector((state) => state.ui) || {
+  const { mode: themeMode, language, translationLanguage, localePreferences } = useAppSelector((state) => state.ui) || {
     mode: "dark",
     language: "en",
     translationLanguage: null,
+    localePreferences: { date: "en-US", time: "en-US", number: "en-US" },
   };
   const [passwordChangeStage, setPasswordChangeStage] = useState<
     "reauthenticate" | "change-password" | null
@@ -49,8 +53,20 @@ export default function SettingsPage() {
   const [isSecurityActionLoading, setIsSecurityActionLoading] = useState(false);
   const [deletionStatus, setDeletionStatus] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [securityChangeNotice, setSecurityChangeNotice] = useState<{ label: string; timestamp: string } | null>(null);
   // Password prompt for server step-up challenges (REAUTH_REQUIRED) on sensitive calls (#255)
   const reauth = useReauthPrompt();
+
+  const recordSecurityChange = (label: string) => {
+    setSecurityChangeNotice({ label, timestamp: new Date().toISOString() });
+  };
+
+  // Profile edit state
+  const [isEditing, setIsEditing] = useState(false);
+  const [editedName, setEditedName] = useState(user?.name || '');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'pending' | 'success' | 'error'>('idle');
+  const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -136,6 +152,7 @@ export default function SettingsPage() {
         throw new Error(response.message || "Password change failed");
       }
       toast.success("Password changed successfully");
+      recordSecurityChange("Password changed");
       closePasswordChange();
     } catch (error) {
       setSecurityError(describeSensitiveActionError(error) || "Password change failed");
@@ -178,12 +195,68 @@ export default function SettingsPage() {
         );
 
         await dispatch(logout());
+        setIsDeleteAccountOpen(false);
       }
     } catch (error: unknown) {
       setDeletionStatus(describeSensitiveActionError(error) || "Account deletion failed.");
     } finally {
       reauth.close();
       setIsDeleting(false);
+    }
+  };
+
+  const handleEditClick = () => {
+    setIsEditing(true);
+    setEditedName(user?.name || '');
+    setSaveStatus('idle');
+    setLocalError(null);
+  };
+
+  const handleCancelClick = () => {
+    setIsEditing(false);
+    setEditedName(user?.name || '');
+    setSaveStatus('idle');
+    setLocalError(null);
+  };
+
+  const handleSaveClick = async () => {
+    // Validate name
+    if (!editedName || editedName.trim().length === 0) {
+      setLocalError('Name is required');
+      setSaveStatus('error');
+      return;
+    }
+
+    if (editedName.trim().length < 2) {
+      setLocalError('Name must be at least 2 characters');
+      setSaveStatus('error');
+      return;
+    }
+
+    if (editedName.trim().length > 50) {
+      setLocalError('Name must be less than 50 characters');
+      setSaveStatus('error');
+      return;
+    }
+
+    setSaveStatus('pending');
+    setLocalError(null);
+
+    try {
+      const result = await dispatch(updateProfile({ name: editedName.trim() }));
+
+      if (updateProfile.fulfilled.match(result)) {
+        setSaveStatus('success');
+        setIsEditing(false);
+        // Clear success message after 3 seconds
+        setTimeout(() => setSaveStatus('idle'), 3000);
+      } else {
+        setSaveStatus('error');
+        setLocalError(result.payload as string || 'Failed to update profile');
+      }
+    } catch {
+      setSaveStatus('error');
+      setLocalError('An unexpected error occurred');
     }
   };
 
@@ -226,9 +299,52 @@ export default function SettingsPage() {
               {/* Profile Settings */}
               <Card>
                 <div className="p-6">
-                  <h3 className="mb-4 text-lg font-medium text-white">
-                    {t(language, "settings.profile")}
-                  </h3>
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-lg font-medium text-white">
+                      {t(language, "settings.profile")}
+                    </h3>
+                    {!isEditing ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleEditClick}
+                      >
+                        Edit Profile
+                      </Button>
+                    ) : (
+                      <div className="flex space-x-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleCancelClick}
+                          disabled={saveStatus === 'pending'}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={handleSaveClick}
+                          loading={saveStatus === 'pending'}
+                          disabled={saveStatus === 'pending'}
+                        >
+                          Save
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Success/Error Messages */}
+                  {saveStatus === 'success' && (
+                    <div className="mb-4 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
+                      <p className="text-green-400 text-sm">Profile updated successfully!</p>
+                    </div>
+                  )}
+                  {localError && (
+                    <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
+                      <p className="text-red-400 text-sm">{localError}</p>
+                    </div>
+                  )}
 
                   {isLoading ? (
                     <div className="mb-4 flex items-center space-x-3">
@@ -263,10 +379,19 @@ export default function SettingsPage() {
                   <div className="space-y-4">
                     <Input
                       label="Name"
-                      helperText="Managed by your account. Editing isn't available here yet."
-                      value={user?.name || ""}
-                      disabled
+                      value={isEditing ? editedName : user?.name || ""}
+                      onChange={isEditing ? (e) => {
+                        setEditedName(e.target.value);
+                        // Clear error when user types
+                        if (localError) {
+                          setLocalError(null);
+                          setSaveStatus('idle');
+                        }
+                      } : undefined}
+                      disabled={!isEditing}
                       placeholder="Your display name"
+                      helperText={isEditing ? "Enter your display name" : "Your display name"}
+                      error={localError && saveStatus === 'error' ? ' ' : undefined}
                     />
 
                     <Input
@@ -297,6 +422,12 @@ export default function SettingsPage() {
                   </div>
                 </div>
               </Card>
+
+              <AccountSetupChecklist
+                emailVerified={Boolean(user?.isEmailVerified)}
+                accountFunded={Boolean(user?.isFunded)}
+                accountDeployed={Boolean(user?.isDeployed)}
+              />
 
               </section>
 
@@ -384,6 +515,53 @@ export default function SettingsPage() {
                 </div>
               </Card>
 
+              {/* Regional format preferences: date, time, and number locale */}
+              <Card>
+                <div className="p-6">
+                  <h3 className="mb-4 text-lg font-medium text-white">
+                    Regional preferences
+                  </h3>
+                  <p className="mb-4 text-sm text-gray-400">
+                    Choose the locale used to format dates, times, and numbers. Each category can differ from the app language.
+                  </p>
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    {(
+                      [
+                        ["date", "Date format", "e.g. 15 May 2026 vs 05/15/2026"],
+                        ["time", "Time format", "e.g. 14:30 vs 2:30 PM"],
+                        ["number", "Number format", "e.g. 1,234.5 vs 1.234,5"],
+                      ] as Array<[LocaleKind, string, string]>
+                    ).map(([kind, label, hint]) => (
+                      <div key={kind}>
+                        <label
+                          htmlFor={`locale-pref-${kind}`}
+                          className="mb-1 block text-sm font-medium text-gray-300"
+                        >
+                          {label}
+                        </label>
+                        <select
+                          id={`locale-pref-${kind}`}
+                          value={localePreferences?.[kind] ?? "en-US"}
+                          onChange={(e) =>
+                            dispatch(
+                              setLocalePreferences({ [kind]: e.target.value } as Partial<LocalePreferences>),
+                            )
+                          }
+                          className="w-full rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          {SUPPORTED_FORMAT_LOCALES.map((loc) => (
+                            <option key={loc.code} value={loc.code}>
+                              {loc.name}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="mt-1 text-xs text-gray-500">{hint}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </Card>
+
               </section>
 
               <section id="settings-wallet" aria-labelledby="settings-wallet-heading" className="scroll-mt-20 space-y-6">
@@ -423,10 +601,18 @@ export default function SettingsPage() {
                   </h3>
 
                   <div className="space-y-4">
+                    {securityChangeNotice && (
+                      <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">
+                        Security setting changed: {securityChangeNotice.label} · <time dateTime={securityChangeNotice.timestamp}>{new Date(securityChangeNotice.timestamp).toLocaleString()}</time>
+                      </p>
+                    )}
                     <MfaSettingsSection
                       authProvider={user?.authProvider}
                       email={user?.email}
                       language={language}
+                      isEmailVerified={Boolean(user?.isEmailVerified)}
+                      linkedAuthMethods={user?.linkedAuthMethods}
+                      onSecurityChange={recordSecurityChange}
                     />
                     <SignOutOtherDevices />
                     {user?.authProvider === "google" ? (
@@ -461,7 +647,10 @@ export default function SettingsPage() {
                     <DangerZone
                       email={user?.email || ""}
                       disabled={isDeleting}
-                      onDelete={handleDeleteAccount}
+                      onDelete={() => {
+                        setDeletionStatus(null);
+                        setIsDeleteAccountOpen(true);
+                      }}
                     />
 
                     {deletionStatus && (
@@ -590,16 +779,42 @@ export default function SettingsPage() {
       {/* Delete Account Confirmation Modal */}
       <Modal
         isOpen={isDeleteAccountOpen}
-        onClose={() => setIsDeleteAccountOpen(false)}
+        onClose={() => {
+          if (!isDeleting) setIsDeleteAccountOpen(false);
+        }}
         title="Delete Account"
-        confirmLabel="Delete Account"
-        cancelLabel="Cancel"
-        onConfirm={handleDeleteAccount}
-        danger
       >
-        <p className="text-sm text-gray-600 dark:text-gray-300">
-          This will permanently delete your account and all associated data. This action cannot be undone.
-        </p>
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600 dark:text-gray-300">
+            You are about to permanently delete the account for{" "}
+            <strong>{user?.email || "this user"}</strong> and all associated data.
+            This action cannot be undone.
+          </p>
+          {deletionStatus && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {deletionStatus}
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={isDeleting}
+              onClick={() => setIsDeleteAccountOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={isDeleting}
+              loading={isDeleting}
+              onClick={() => void handleDeleteAccount()}
+            >
+              Delete Account
+            </Button>
+          </div>
+        </div>
       </Modal>
     </ChatLayout>
   );

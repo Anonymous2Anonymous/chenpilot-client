@@ -23,11 +23,28 @@ export function ImportPreviewModal({
 }: ImportPreviewModalProps) {
   if (!preview) return null;
 
-  const { rows, validCount, invalidCount, duplicateCount } = preview;
+  const { rows, validCount, invalidCount, duplicateCount, unsupportedFields } = preview;
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Import Preview" size="lg">
       <div className="space-y-4">
+        <div className="rounded-lg border border-gray-700 bg-gray-900/60 p-3 text-xs text-gray-300">
+          <p>Format: ChenPilot Contacts JSON v1.</p>
+          <p className="mt-1">Imported fields: name, address, tokenType, and optional note.</p>
+        </div>
+
+        {unsupportedFields.length > 0 && (
+          <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+            <p className="font-medium">These fields will not be imported:</p>
+            <ul className="mt-1 list-inside list-disc break-all text-xs">
+              {unsupportedFields.slice(0, 20).map((field) => <li key={field}>{field}</li>)}
+            </ul>
+            {unsupportedFields.length > 20 && (
+              <p className="mt-1 text-xs">And {unsupportedFields.length - 20} more unsupported fields.</p>
+            )}
+          </div>
+        )}
+
         {/* Summary bar */}
         <div className="flex flex-wrap gap-3 text-sm">
           <span className="flex items-center gap-1 text-emerald-400">

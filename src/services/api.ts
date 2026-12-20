@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from "axios";
+import { getSafeApplicationPath } from "@/utils/safeDestination";
 import {
   correlationIdForError,
   extractCorrelationId,
@@ -42,12 +43,14 @@ import agentService, {
   classifyAgentError,
   isStateChangingQuery,
   agentErrorMessage,
+  type AgentStreamOptions,
 } from "./agentService";
 import type { AgentStatus } from "@/types/agent";
 import { parseAgentEnvelope, protocolErrorResult } from "./agentEnvelope";
 import { tokenRefreshService } from "./tokenRefreshService";
 import type { MissedEventsPage } from "./socketManager";
 import { clearUserScopedStorage } from "./storageInventory";
+import { buildLoginUrl, getCurrentPath } from "@/utils/authRedirect";
 import {
   isRetryableError,
   computeBackoffMs,
@@ -57,11 +60,12 @@ import {
 } from "@/utils/retryUtils";
 import { horizonFetch } from "@/utils/horizonFetch";
 import { buildPaymentIdempotencyKey } from "@/utils/paymentIdempotency";
-import type { NotificationPreferences } from "@/types/notificationPreferences";
+
 import {
   PaymentOutcomeUnknownError,
   isPaymentOutcomeUnknown,
 } from "@/utils/paymentOutcome";
+import type { NotificationPreferences } from "@/types/notificationPreferences";
 import {
   apiResponseSchema,
   autoFundingStatsResponseSchema,
@@ -100,6 +104,88 @@ export interface AddTrustlineRequest {
 }
 
 const FRIENDTEST_URL = "https://friendbot.stellar.org";
+
+// ─── Account data export helpers (#511, #512) ────────────────────────────────
+
+export const EXPORT_FALLBACK_FILENAME = "chenpilot-account-export.json";
+export const EXPORT_FALLBACK_MIME_TYPE = "application/octet-stream";
+
+export interface ExportProgress {
+  loaded: number;
+  total?: number;
+  /** 0–100 when the response advertises a total size; undefined otherwise. */
+  percent?: number;
+}
+
+export interface ExportUserDataOptions {
+  onProgress?: (progress: ExportProgress) => void;
+  signal?: AbortSignal;
+}
+
+export interface UserDataExportResult {
+  blob: Blob;
+  fileName: string;
+  mimeType: string;
+}
+
+/**
+ * Reduce a candidate file name to a safe single path segment. Returns null when
+ * nothing usable remains — callers must then use EXPORT_FALLBACK_FILENAME.
+ */
+function sanitizeExportFilename(candidate: string): string | null {
+  const cleaned = candidate
+    // Path separators and traversal are never allowed in a download name.
+    .replace(/[\\/]/g, "")
+    // Control characters, quotes and other header-hostile bytes.
+    .replace(/[\x00-\x1f\x7f"'`<>|?*]/g, "")
+    .trim();
+  if (!cleaned || cleaned === "." || cleaned === "..") return null;
+  return cleaned.slice(0, 200);
+}
+
+/**
+ * Extract a safe file name from a Content-Disposition header (#512).
+ * Supports `filename="..."` and RFC 5987 `filename*=UTF-8''...` forms.
+ * Malformed headers and unsafe names yield null (caller uses the fallback).
+ */
+export function parseContentDispositionFilename(
+  header: string | null | undefined,
+): string | null {
+  if (!header || typeof header !== "string") return null;
+
+  // RFC 5987 encoded form takes precedence when present.
+  const extended = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/i.exec(header);
+  if (extended) {
+    try {
+      return sanitizeExportFilename(decodeURIComponent(extended[1].trim()));
+    } catch {
+      return null;
+    }
+  }
+
+  const quoted = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/i.exec(header);
+  if (quoted) {
+    return sanitizeExportFilename(quoted[1].replace(/\\(.)/g, "$1"));
+  }
+
+  const bare = /filename\s*=\s*([^;]+)/i.exec(header);
+  if (bare) {
+    return sanitizeExportFilename(bare[1]);
+  }
+
+  return null;
+}
+
+/**
+ * Normalise a Content-Type header into a bare MIME type, falling back to a
+ * generic binary type when the header is missing or malformed (#512).
+ */
+export function parseExportMimeType(header: string | null | undefined): string {
+  const value = (header ?? "").split(";")[0].trim();
+  return /^[\w.+-]+\/[\w.+-]+$/.test(value)
+    ? value
+    : EXPORT_FALLBACK_MIME_TYPE;
+}
 
 /**
  * Narrowly-scoped single-flight guard for keyed asynchronous work.
@@ -486,7 +572,9 @@ export class ApiService {
   /**
    * Saved notification preferences for the current user (#301).
    * Proposed contract: `GET /users/me/notification-preferences` →
-   * `{ "transactions": boolean, "chat": boolean }`.
+  * `{ "transactions": boolean, "chat": boolean, "securityEvents"?: { "newSignIns": boolean,
+  * "passwordChanges": boolean, "mfaChanges": boolean, "sessionRevocations": boolean } }`.
+  * Security controls are shown only when the server returns the optional object.
    *
    * @throws {AxiosError} 404/501 when the backend does not support preferences yet.
    */
@@ -884,7 +972,7 @@ export class ApiService {
   // Agent query
   async queryAgent(
     data: AgentQueryRequest,
-    options?: { onDelta?: (text: string) => void; signal?: AbortSignal },
+    options?: AgentStreamOptions,
   ): Promise<AgentQueryResponse> {
     return this.chat.queryAgent(data, options);
   }
@@ -985,24 +1073,47 @@ export class ApiService {
 
   // Audit log endpoints
 
+  /**
+   * Fetch paginated audit logs (#317).
+   *
+   * Backend authorization contract:
+   * Requires Bearer authentication. Caller must hold the `admin` role or
+   * `admin:audit` permission claim.
+   *
+   * @throws {AxiosError} 401 if unauthenticated.
+   * @throws {AxiosError} 403 if authenticated user lacks required admin role/permission.
+   * @throws {AxiosError} 5xx / Network error on service failure.
+   */
   async getAuditLogs(
     params: AuditLogsQueryParams = {},
   ): Promise<AuditLogsResponse> {
     return this.audit.getAuditLogs(params);
   }
 
+  /**
+   * Fetch single audit log entry by ID (#317).
+   * Requires admin role or admin:audit permission claim.
+   */
   async getAuditLogById(
     id: string,
   ): Promise<ApiResponse<AuditLogEntry>> {
     return this.audit.getAuditLogById(id);
   }
 
+  /**
+   * Fetch aggregated audit log metrics (#317).
+   * Requires admin role or admin:audit permission claim.
+   */
   async getAuditLogStats(): Promise<
     ApiResponse<AuditLogStats>
   > {
     return this.audit.getAuditLogStats();
   }
 
+  /**
+   * Export audit logs to CSV stream (#317).
+   * Requires admin role or admin:audit permission claim.
+   */
   async exportAuditLogs(
     params: AuditLogsQueryParams = {},
   ): Promise<Blob> {

@@ -85,6 +85,7 @@ These are all the keys the client reads or writes. The source of truth is `STORA
 | `auth_token` | localStorage | `services/api.ts`, `store/slices/authSlice.ts` | Until logout, refresh failure or token rejection | ✅ | Credential | Bearer JWT |
 | `user_data` | localStorage | `store/slices/authSlice.ts` | Until logout or refresh failure | ✅ | Personal | Minimized profile: id, name, email, account flags. **No wallet address or public key** (see below) |
 | `session_expiration` | localStorage | `services/sessionService.ts` | Until logout or session end | ✅ | Personal | Expiry timestamp for cross-tab session sync |
+| `trusted_session_labels` | localStorage | `utils/sessionLabels.ts` | Until logout or label removal | ✅ | Personal | User-defined labels keyed by server session id; no additional device metadata |
 | `refresh_token` | localStorage | `services/api.ts` | Legacy: never written, only removed | ✅ | Credential | Refresh tokens are HTTP-only cookies |
 | `chat_history` | localStorage | `store/slices/chatSlice.ts` | Until logout or chat deletion | ✅ | Personal | Messages per conversation; prompts can include wallet addresses and amounts |
 | `chat_last_synced_at` | localStorage | `store/slices/chatSlice.ts` | Until logout | ✅ | Personal | Time live chat data was last received (#289) |
@@ -93,6 +94,7 @@ These are all the keys the client reads or writes. The source of truth is `STORA
 | `chat_drafts` | localStorage | `lib/accountDeletion.ts` | Until logout or account deletion | ✅ | Personal | Unsent chat drafts |
 | `mfa_secret` | localStorage + sessionStorage | `services/auth.service.ts` | Never written; removed defensively when MFA setup is cancelled | ✅ | Credential | Must never hold an MFA secret |
 | `mfa_recovery_codes` | localStorage + sessionStorage | `services/auth.service.ts` | Never written; removed defensively when MFA setup is cancelled | ✅ | Credential | Must never hold MFA recovery codes |
+| `mfa_recovery_acknowledged` | localStorage | `utils/recoveryReadiness.ts` | Until logout or new recovery-code generation | ✅ | Personal | Boolean acknowledgement only; never contains recovery codes |
 | `notification_history` | localStorage | `store/slices/uiSlice.ts` | Until logout or user clear | ✅ | Personal | Non-sensitive notification history metadata (transaction outcomes, agent status events) |
 | `theme` | localStorage | `store/slices/uiSlice.ts`, `ThemeProvider` | Persistent | ❌ | Preference | `light` / `dark` |
 | `language_by_user` | localStorage | `lib/i18n/languagePreference.ts` | Persistent | ❌ | Preference | Map of user id → chosen UI language (#291) |

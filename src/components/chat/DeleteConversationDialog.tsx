@@ -4,6 +4,7 @@ import React from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { hasActiveRequests } from "@/store/conversationRequests";
+import { RECENTLY_DELETED_RETENTION_DAYS } from "@/utils/recentlyDeleted";
 
 interface DeleteConversationDialogProps {
   /** Conversation pending confirmation, or null when closed. */
@@ -24,11 +25,13 @@ export function DeleteConversationDialog({ conversation, onConfirm, onCancel }: 
       {conversation && (
         <div className="space-y-4">
           <p className="text-sm text-gray-300">
-            &ldquo;{conversation.title}&rdquo; and its messages will be removed from this device. This can&apos;t be undone.
+            &ldquo;{conversation.title}&rdquo; and its messages will be removed from this device. You can
+            restore it from Recently deleted for {RECENTLY_DELETED_RETENTION_DAYS} days; after that it is
+            permanently deleted.
           </p>
           {busy && (
             <p role="alert" className="text-sm text-yellow-300">
-              A response is still in progress. Deleting will cancel it, and any reply that arrives later will be discarded.
+              A response is still in progress. Deleting will cancel it, and any reply that arrives later will be discarded, even if you restore the conversation.
             </p>
           )}
           <div className="flex justify-end gap-2">

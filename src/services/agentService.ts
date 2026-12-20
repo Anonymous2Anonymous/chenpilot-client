@@ -42,9 +42,12 @@ export interface AgentStreamOptions {
   onDelta?: (text: string) => void;
   /** Aborting cancels the request and stops further `onDelta` calls. */
   signal?: AbortSignal;
+  /** Called with a sanitized tool category and status while the agent works (#679). */
+  onToolActivity?: (activity: ToolActivityItem) => void;
 }
 
 import { parseAgentEnvelope, protocolErrorResult } from './agentEnvelope';
+import type { ToolActivityItem } from '@/utils/toolActivity';
 
 interface TimedResult {
   ok: boolean;
@@ -791,7 +794,7 @@ class AgentService {
    * @throws {StreamingUnsupportedError} When the endpoint is missing (404/405/501) or does not answer with SSE.
    */
   async streamQuery(request: AgentQueryRequest, options: AgentStreamOptions = {}): Promise<AgentQueryResponse> {
-    const { onDelta, signal } = options;
+    const { onDelta, onToolActivity, signal } = options;
     const response = await fetch(`${this.baseURL.replace(/\/$/, '')}/query/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -823,6 +826,9 @@ class AgentService {
           if (event.type === 'delta') {
             assertNotAborted(signal);
             if (text.apply(event)) onDelta?.(text.value);
+          } else if (event.type === 'tool') {
+            assertNotAborted(signal);
+            onToolActivity?.(event.activity);
           } else if (event.type === 'final') {
             return { result: event.result };
           } else {

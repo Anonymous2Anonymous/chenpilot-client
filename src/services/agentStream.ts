@@ -1,4 +1,5 @@
 import { AgentQueryResponse } from '@/types/agent';
+import { normalizeToolActivity, type ToolActivityItem } from '@/utils/toolActivity';
 
 /**
  * Agent response streaming protocol (#261). See docs/API_CONTRACT.md "Agent Response Streaming".
@@ -7,14 +8,18 @@ import { AgentQueryResponse } from '@/types/agent';
  *   event: delta  data: {"requestId": "...", "seq": 0, "text": "partial chunk"}
  *   event: final  data: {"requestId": "...", "result": { success, data, error?, ... }}
  *   event: error  data: {"requestId": "...", "message": "..."}
+ *   event: tool   data: {"requestId": "...", "category": "wallet", "status": "started"}   (#679)
  *
  * `delta.text` chunks are appended in `seq` order; a repeated or older `seq` is ignored.
  * `final.result` is authoritative and replaces the streamed text, so content is never shown twice.
+ * `tool` events are optional; only a supported `category` and `status` are kept, any other field
+ * (tool name, arguments, results) is discarded before it reaches the UI.
  */
 export type AgentStreamEvent =
   | { type: 'delta'; requestId?: string; seq: number; text: string }
   | { type: 'final'; requestId?: string; result: AgentQueryResponse['result'] }
-  | { type: 'error'; requestId?: string; message: string };
+  | { type: 'error'; requestId?: string; message: string }
+  | { type: 'tool'; requestId?: string; activity: ToolActivityItem };
 
 export interface SseMessage {
   event: string;
@@ -88,6 +93,10 @@ export function toStreamEvent(message: SseMessage): AgentStreamEvent | null {
       const result = payload.result as AgentQueryResponse['result'] | undefined;
       if (!result || typeof result !== 'object') return null;
       return { type: 'final', requestId, result };
+    }
+    case 'tool': {
+      const activity = normalizeToolActivity(payload);
+      return activity ? { type: 'tool', requestId, activity } : null;
     }
     case 'error':
       return {

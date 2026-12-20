@@ -142,6 +142,7 @@ export const createContact = createAsyncThunk(
       address: contactData.address,
       tokenType: contactData.tokenType,
       note: contactData.note?.trim() || undefined,
+      labels: contactData.labels ?? [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -178,6 +179,7 @@ export const updateContact = createAsyncThunk(
       address: data.address || '0xupdatedaddress',
       tokenType: data.tokenType || 'STRK',
       note: data.note?.trim() || undefined,
+      labels: data.labels ?? [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

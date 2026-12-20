@@ -867,6 +867,7 @@ const accountSlice = createSlice({
       .addCase(getAccountTransactions.fulfilled, (state, action) => {
         state.transactions.isLoading = false;
         state.transactions.transactions = action.payload.transactions;
+        state.transactions.lastUpdatedAt = new Date().toISOString();
         state.transactions.error = null;
       })
       .addCase(getAccountTransactions.rejected, (state, action) => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen } from '@testing-library/react';
 import RichMediaPreview from './RichMediaPreview';
 
 describe('RichMediaPreview', () => {
@@ -83,10 +83,20 @@ describe('RichMediaPreview', () => {
       const { container } = render(
         <RichMediaPreview content="https://example.com/image.jpg" />
       );
-      const dismissBtn = container.querySelector('button') as HTMLButtonElement;
+      const dismissBtn = screen.getByRole('button', { name: 'Dismiss media preview' });
       expect(dismissBtn).toBeTruthy();
+      expect(dismissBtn).toHaveAttribute('title', 'Dismiss preview');
+      expect(dismissBtn.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
       fireEvent.click(dismissBtn);
       expect(container.firstChild).toBeNull();
+    });
+
+    it('names the open-image action and hides its decorative icon', () => {
+      render(<RichMediaPreview content="https://example.com/image.jpg" />);
+
+      const openImageLink = screen.getByRole('link', { name: 'Open image in new tab' });
+      expect(openImageLink).toHaveAttribute('title', 'Open in new tab');
+      expect(openImageLink.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
     });
   });
 
