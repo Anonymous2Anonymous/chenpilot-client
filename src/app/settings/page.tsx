@@ -29,6 +29,7 @@ import { changePasswordSchema } from "@/utils/validation";
 import { NotificationPermissionStatus } from "@/components/settings/NotificationPermissionStatus";
 import { NotificationPreferencesSection } from "@/components/settings/NotificationPreferencesSection";
 import { Modal } from "@/components/ui/Modal";
+import { AccountSetupChecklist } from "@/components/settings/AccountSetupChecklist";
 
 export default function SettingsPage() {
   const dispatch = useAppDispatch();
@@ -421,6 +422,12 @@ export default function SettingsPage() {
                   </div>
                 </div>
               </Card>
+
+              <AccountSetupChecklist
+                emailVerified={Boolean(user?.isEmailVerified)}
+                accountFunded={Boolean(user?.isFunded)}
+                accountDeployed={Boolean(user?.isDeployed)}
+              />
 
               </section>
 

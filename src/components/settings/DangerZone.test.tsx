@@ -39,6 +39,20 @@ describe("DangerZone", () => {
   });
 
   describe("account data export (#511, #512)", () => {
+    it("reviews export categories and destination before requesting the archive", () => {
+      render(<DangerZone email="user@example.com" onDelete={vi.fn()} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Export account data" }));
+
+      expect(screen.getByRole("dialog", { name: "Review account data export" })).toBeInTheDocument();
+      expect(screen.getByText(/wallet and transaction activity/)).toBeInTheDocument();
+      expect(screen.getByText(/downloaded by your browser to this device/)).toBeInTheDocument();
+      expect(exportUserData).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Continue to export" }));
+      expect(exportUserData).toHaveBeenCalledTimes(1);
+    });
+
     it("shows preparation state, then downloads with the validated filename", async () => {
       let resolveExport: (value: unknown) => void = () => {};
       exportUserData.mockImplementationOnce(
@@ -51,6 +65,7 @@ describe("DangerZone", () => {
 
       render(<DangerZone email="user@example.com" onDelete={vi.fn()} />);
       fireEvent.click(screen.getByRole("button", { name: "Export account data" }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue to export" }));
 
       // Preparation phase is announced before the request resolves (#511)
       expect(await screen.findByText(/Preparing your data export/)).toBeInTheDocument();
@@ -89,6 +104,7 @@ describe("DangerZone", () => {
 
       render(<DangerZone email="user@example.com" onDelete={vi.fn()} />);
       fireEvent.click(screen.getByRole("button", { name: "Export account data" }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue to export" }));
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Export endpoint unavailable",
@@ -112,6 +128,7 @@ describe("DangerZone", () => {
 
       render(<DangerZone email="user@example.com" onDelete={vi.fn()} />);
       fireEvent.click(screen.getByRole("button", { name: "Export account data" }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue to export" }));
 
       const cancelButton = await screen.findByRole("button", { name: "Cancel export" });
       fireEvent.click(cancelButton);
