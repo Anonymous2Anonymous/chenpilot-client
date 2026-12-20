@@ -118,6 +118,24 @@ describe('parseImportFile', () => {
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.preview.rows[0].status).toBe('valid');
     });
+
+    it('reports fields that JSON v1 will ignore', () => {
+      const json = JSON.stringify({
+        version: '1',
+        exportedAt: '2026-01-01T00:00:00Z',
+        customMetadata: { source: 'other-app' },
+        contacts: [{ name: 'Alice', address: validAddress, tokenType: 'XLM', phone: '555-0100' }],
+      });
+      const result = parseImportFile(json, []);
+
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.preview.unsupportedFields).toEqual([
+          'customMetadata',
+          'contacts[0].phone',
+        ]);
+      }
+    });
   });
 
   describe('invalid rows', () => {

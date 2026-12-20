@@ -48,6 +48,8 @@ export type ImportRow = ValidImportRow | InvalidImportRow | DuplicateImportRow;
 export interface ContactsImportPreview {
   version: string;
   exportedAt: string | null;
+  /** Field paths accepted by neither JSON v1 metadata nor the contact schema. */
+  unsupportedFields: string[];
   rows: ImportRow[];
   validCount: number;
   invalidCount: number;
@@ -65,6 +67,8 @@ export type ParseImportFileResult =
 
 const TOKEN_TYPES = ['XLM', 'STRK', 'USDC', 'USDT', 'BTC', 'ETH', 'AQUA'] as const;
 type TokenType = (typeof TOKEN_TYPES)[number];
+const SUPPORTED_DOCUMENT_FIELDS = new Set(['version', 'exportedAt', 'contacts']);
+const SUPPORTED_CONTACT_FIELDS = new Set(['name', 'address', 'tokenType', 'note']);
 
 function isValidTokenType(value: unknown): value is TokenType {
   return TOKEN_TYPES.includes(value as TokenType);
@@ -173,6 +177,19 @@ export function parseImportFile(
     };
   }
 
+  const unsupportedFields = new Set<string>();
+  for (const field of Object.keys(doc)) {
+    if (!SUPPORTED_DOCUMENT_FIELDS.has(field)) unsupportedFields.add(field);
+  }
+  (doc.contacts as unknown[]).forEach((raw, rowIndex) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return;
+    for (const field of Object.keys(raw)) {
+      if (!SUPPORTED_CONTACT_FIELDS.has(field)) {
+        unsupportedFields.add(`contacts[${rowIndex}].${field}`);
+      }
+    }
+  });
+
   // Build a normalised-address → existing-name map for O(1) duplicate lookups
   const existingAddresses = new Map<string, string>(
     existing.map((c) => [normalizeContactAddress(c.address), c.name]),
@@ -191,6 +208,7 @@ export function parseImportFile(
     preview: {
       version,
       exportedAt: typeof doc.exportedAt === 'string' ? doc.exportedAt : null,
+      unsupportedFields: [...unsupportedFields],
       rows,
       validCount,
       invalidCount,

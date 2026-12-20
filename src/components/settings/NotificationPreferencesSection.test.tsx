@@ -23,6 +23,27 @@ describe('NotificationPreferencesSection (#301)', () => {
     await screen.findByRole('checkbox', { name: 'Transaction Notifications' });
     expect(checkbox('Transaction Notifications').checked).toBe(false);
     expect(checkbox('Chat Notifications').checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: 'New sign-in alerts' })).not.toBeInTheDocument();
+  });
+
+  it('shows and saves security events only when the backend returns support', async () => {
+    const securityEvents = {
+      newSignIns: true,
+      passwordChanges: true,
+      mfaChanges: false,
+      sessionRevocations: true,
+    };
+    api.getNotificationPreferences.mockResolvedValue({ transactions: true, chat: false, securityEvents });
+    api.updateNotificationPreferences.mockImplementation(async (preferences) => preferences);
+    render(<NotificationPreferencesSection />);
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'MFA change alerts' }));
+
+    await waitFor(() => expect(api.updateNotificationPreferences).toHaveBeenCalledWith({
+      transactions: true,
+      chat: false,
+      securityEvents: { ...securityEvents, mfaChanges: true },
+    }));
   });
 
   it('persists a change through the preferences service', async () => {

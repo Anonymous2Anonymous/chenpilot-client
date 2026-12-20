@@ -64,6 +64,25 @@ describe('SignInActivity (#257)', () => {
     }
   });
 
+  it('filters sign-in events by outcome and local date range', async () => {
+    respond();
+    render(<SignInActivity />);
+    await screen.findAllByTestId('activity-event');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter sign-in activity by outcome' }), {
+      target: { value: 'failure' },
+    });
+    fireEvent.change(screen.getByLabelText('Filter sign-in activity from date'), {
+      target: { value: '2026-10-18' },
+    });
+    fireEvent.change(screen.getByLabelText('Filter sign-in activity through date'), {
+      target: { value: '2026-10-18' },
+    });
+
+    expect(screen.getAllByTestId('activity-event')).toHaveLength(1);
+    expect(screen.getByText('failed')).toBeInTheDocument();
+  });
+
   it('reveals only coarsened network details on request', async () => {
     respond();
     const { container } = render(<SignInActivity />);
