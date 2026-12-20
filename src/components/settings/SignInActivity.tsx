@@ -38,6 +38,9 @@ const formatDate = (iso: string) =>
 export function SignInActivity() {
   const [state, setState] = useState<ViewState>({ kind: "loading" });
   const [showDetails, setShowDetails] = useState(false);
+  const [outcomeFilter, setOutcomeFilter] = useState<"all" | "success" | "failure">("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [revoked, setRevoked] = useState<Set<string>>(new Set());
@@ -91,14 +94,60 @@ export function SignInActivity() {
     return <p className="text-sm text-gray-400">No recent sign-in activity.</p>;
   }
 
+  const filteredEvents = events.filter((event) => {
+    const eventTime = Date.parse(event.occurredAt);
+    const fromTime = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : Number.NEGATIVE_INFINITY;
+    const toTime = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : Number.POSITIVE_INFINITY;
+    return (
+      (outcomeFilter === "all" || event.outcome === outcomeFilter) &&
+      eventTime >= fromTime &&
+      eventTime <= toTime
+    );
+  });
+
   return (
     <div className="space-y-3">
       <label className="flex items-center gap-2 text-xs text-gray-400">
         <input type="checkbox" checked={showDetails} onChange={(e) => setShowDetails(e.target.checked)} />
         Show network details
       </label>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1 text-xs text-gray-400">
+          Outcome
+          <select
+            aria-label="Filter sign-in activity by outcome"
+            value={outcomeFilter}
+            onChange={(event) => setOutcomeFilter(event.target.value as typeof outcomeFilter)}
+            className="rounded border border-gray-700 bg-gray-900 px-2 py-1.5 text-sm text-white"
+          >
+            <option value="all">All outcomes</option>
+            <option value="success">Successful</option>
+            <option value="failure">Failed</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs text-gray-400">
+          From
+          <input
+            type="date"
+            aria-label="Filter sign-in activity from date"
+            value={dateFrom}
+            onChange={(event) => setDateFrom(event.target.value)}
+            className="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-white"
+          />
+        </label>
+        <label className="grid gap-1 text-xs text-gray-400">
+          Through
+          <input
+            type="date"
+            aria-label="Filter sign-in activity through date"
+            value={dateTo}
+            onChange={(event) => setDateTo(event.target.value)}
+            className="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-white"
+          />
+        </label>
+      </div>
       <ul className="divide-y divide-gray-800" aria-label="Recent sign-in activity">
-        {events.map((event) => {
+        {filteredEvents.map((event) => {
           const location = describeLocation(event);
           const network = showDetails ? maskIpAddress(event.ipAddress) : null;
           const sessionRevoked = event.sessionId ? revoked.has(event.sessionId) : false;
@@ -159,6 +208,11 @@ export function SignInActivity() {
             </li>
           );
         })}
+        {filteredEvents.length === 0 && (
+          <li role="status" className="py-4 text-sm text-gray-400">
+            No sign-in events match these filters.
+          </li>
+        )}
       </ul>
       {notice && (
         <p role="status" className="text-sm text-gray-300">

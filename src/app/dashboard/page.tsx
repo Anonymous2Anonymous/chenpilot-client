@@ -286,6 +286,16 @@ export default function DashboardPage() {
             <p className="mt-2 text-sm text-slate-300">
               Review or promote prompt versions for {user?.name ?? "your account"}.
             </p>
+            <p className="mt-2 text-xs text-slate-400" role="status" aria-live="polite">
+              Signed-in session active · Account history last synced:{" "}
+              {transactions.lastUpdatedAt ? (
+                <time dateTime={transactions.lastUpdatedAt}>
+                  {new Date(transactions.lastUpdatedAt).toLocaleString()}
+                </time>
+              ) : (
+                "not synced yet"
+              )}
+            </p>
           </section>
 
           {error && (
