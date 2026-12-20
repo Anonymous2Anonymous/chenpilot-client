@@ -42,6 +42,7 @@ export function ChatAttachmentReview({ onConfirm }: ChatAttachmentReviewProps) {
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
 
   const addFiles = (selectedFiles: File[]) => {
     const accepted: File[] = [];
@@ -74,8 +75,8 @@ export function ChatAttachmentReview({ onConfirm }: ChatAttachmentReviewProps) {
     try {
       await onConfirm(files);
       setFiles([]);
-    } catch {
-      setError('Attachments could not be sent. Please try again.');
+    } catch (confirmError) {
+      setError(confirmError instanceof Error ? confirmError.message : 'Attachments could not be sent. Please try again.');
     } finally {
       setIsSending(false);
     }
@@ -84,7 +85,26 @@ export function ChatAttachmentReview({ onConfirm }: ChatAttachmentReviewProps) {
   const totalSize = files.reduce((total, file) => total + file.size, 0);
 
   return (
-    <section aria-label="Attachment review" className="mb-3 space-y-2">
+    <section
+      aria-label="Attachment review"
+      className={`mb-3 space-y-2 rounded-md border border-dashed p-3 transition-colors ${isDragging ? 'border-blue-400 bg-blue-500/10' : 'border-transparent'}`}
+      onDragEnter={(event) => {
+        event.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setIsDragging(false);
+        addFiles(Array.from(event.dataTransfer.files));
+      }}
+    >
       <input
         ref={inputRef}
         type="file"
@@ -105,6 +125,8 @@ export function ChatAttachmentReview({ onConfirm }: ChatAttachmentReviewProps) {
         <Paperclip aria-hidden="true" className="h-4 w-4" />
         Add files
       </button>
+      <span className="ml-2 text-xs text-gray-500">or drop files here</span>
+      <p className="text-xs text-amber-300">This chat service currently accepts text only; selected file contents cannot be uploaded.</p>
 
       {files.length > 0 && (
         <div className="rounded-md border border-gray-700 p-3" aria-label="Files to review">

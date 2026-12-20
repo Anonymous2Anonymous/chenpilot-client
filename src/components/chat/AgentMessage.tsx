@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import { ChatMessage } from "@/types";
-import { Copy, Check, Columns2, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Bookmark, Copy, Check, Columns2, GitBranch, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import ExecutionTrace from "./ExecutionTrace";
 import { useAppDispatch } from "@/store";
@@ -124,6 +124,9 @@ interface AgentMessageProps {
   isBusy?: boolean;
   /** Show another regenerated version of this reply (#678); the switcher is hidden when omitted. */
   onSelectVersion?: (messageId: string, index: number) => void;
+  isBookmarked?: boolean;
+  onToggleBookmark?: (message: ChatMessage) => void;
+  onBranch?: (messageId: string) => void;
 }
 
 export default function AgentMessage({
@@ -138,6 +141,9 @@ export default function AgentMessage({
   isContinuing = false,
   isBusy = false,
   onSelectVersion,
+  isBookmarked = false,
+  onToggleBookmark,
+  onBranch,
 }: AgentMessageProps) {
   const versionCount = getResponseVersions(message).length;
   const activeVersion = getActiveVersionIndex(message);
@@ -504,6 +510,31 @@ export default function AgentMessage({
           )}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
+        {onToggleBookmark && (
+          <button
+            type="button"
+            aria-pressed={isBookmarked}
+            aria-label={isBookmarked ? "Remove saved message" : "Save message"}
+            title={isBookmarked ? "Remove saved message" : "Save message"}
+            onClick={() => onToggleBookmark(message)}
+            className={`flex items-center space-x-1 text-xs hover:text-white ${isBookmarked ? "text-amber-300" : "text-gray-400"}`}
+          >
+            <Bookmark aria-hidden="true" className={`h-3.5 w-3.5 ${isBookmarked ? "fill-current" : ""}`} />
+            <span>{isBookmarked ? "Saved" : "Save"}</span>
+          </button>
+        )}
+        {onBranch && (
+          <button
+            type="button"
+            onClick={() => onBranch(message.id)}
+            aria-label="Branch from this message"
+            title="Branch from this message"
+            className="flex items-center space-x-1 text-xs text-gray-400 hover:text-white"
+          >
+            <GitBranch aria-hidden="true" className="h-3.5 w-3.5" />
+            <span>Branch</span>
+          </button>
+        )}
         <button
           type="button"
           aria-label="Helpful"
