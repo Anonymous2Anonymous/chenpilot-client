@@ -12,6 +12,7 @@ import {
   revokeSession,
 } from "@/services/sessionService";
 import { getFormattingLocale } from "@/lib/i18n/localePreference";
+import { readTrustedSessionLabels, saveTrustedSessionLabel } from "@/utils/sessionLabels";
 
 const EVENT_LABELS: Record<SignInActivityEvent["type"], string> = {
   sign_in: "Sign-in",
@@ -45,6 +46,13 @@ export function SignInActivity() {
   const [pending, setPending] = useState<string | null>(null);
   const [revoked, setRevoked] = useState<Set<string>>(new Set());
   const [reported, setReported] = useState<Set<string>>(new Set());
+  const [sessionLabels, setSessionLabels] = useState<Record<string, string>>({});
+  const [labelDrafts, setLabelDrafts] = useState<Record<string, string>>({});
+  const [pendingRevoke, setPendingRevoke] = useState<SignInActivityEvent | null>(null);
+
+  useEffect(() => {
+    setSessionLabels(readTrustedSessionLabels());
+  }, []);
 
   const load = useCallback(async () => {
     setState({ kind: "loading" });
@@ -151,6 +159,7 @@ export function SignInActivity() {
           const location = describeLocation(event);
           const network = showDetails ? maskIpAddress(event.ipAddress) : null;
           const sessionRevoked = event.sessionId ? revoked.has(event.sessionId) : false;
+          const sessionLabel = event.sessionId ? sessionLabels[event.sessionId] : undefined;
           return (
             <li key={event.id} className="flex flex-wrap items-start justify-between gap-2 py-3" data-testid="activity-event">
               <div className="min-w-0">
@@ -168,6 +177,45 @@ export function SignInActivity() {
                   {location ? ` · ${location}` : ""}
                   {network ? ` · ${network}` : ""}
                 </p>
+                {sessionLabel && <p className="mt-1 text-xs text-cyan-200">Saved label: {sessionLabel}</p>}
+                {event.type === "sign_in" && event.outcome === "success" && event.sessionId && (
+                  <details className="mt-2 text-xs">
+                    <summary className="cursor-pointer text-gray-400 hover:text-white">
+                      {sessionLabel ? "Edit session label" : "Name this browser session"}
+                    </summary>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        aria-label={`Label ${describeDevice(event)} session`}
+                        maxLength={40}
+                        value={labelDrafts[event.sessionId] ?? sessionLabel ?? ""}
+                        onChange={(inputEvent) => setLabelDrafts((current) => ({
+                          ...current,
+                          [event.sessionId!]: inputEvent.target.value,
+                        }))}
+                        placeholder="e.g. Personal laptop"
+                        className="min-w-0 rounded border border-gray-700 bg-gray-900 px-2 py-1 text-white placeholder:text-gray-500"
+                      />
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          const next = saveTrustedSessionLabel(
+                            event.sessionId!,
+                            labelDrafts[event.sessionId!] ?? sessionLabel ?? "",
+                          );
+                          setSessionLabels(next);
+                          setLabelDrafts((current) => {
+                            const drafts = { ...current };
+                            delete drafts[event.sessionId!];
+                            return drafts;
+                          });
+                        }}
+                      >
+                        Save label
+                      </Button>
+                    </div>
+                  </details>
+                )}
               </div>
               <div className="flex gap-2">
                 {capabilities.revokeSession && event.sessionId && !event.current && event.outcome === "success" && (
@@ -175,14 +223,7 @@ export function SignInActivity() {
                     variant="ghost"
                     size="sm"
                     disabled={pending !== null || sessionRevoked}
-                    onClick={() =>
-                      act(
-                        `revoke:${event.id}`,
-                        () => revokeSession(event.sessionId!),
-                        () => setRevoked((prev) => new Set(prev).add(event.sessionId!)),
-                        "That session was signed out.",
-                      )
-                    }
+                    onClick={() => setPendingRevoke(event)}
                   >
                     {sessionRevoked ? "Signed out" : "Sign out session"}
                   </Button>
@@ -214,6 +255,46 @@ export function SignInActivity() {
           </li>
         )}
       </ul>
+      {pendingRevoke?.sessionId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="presentation">
+          <section role="dialog" aria-modal="true" aria-labelledby="revoke-session-title" className="w-full max-w-md rounded-lg border border-gray-700 bg-gray-950 p-6 shadow-xl">
+            <h2 id="revoke-session-title" className="text-lg font-semibold text-white">
+              Sign out this browser session?
+            </h2>
+            <p className="mt-3 text-sm text-gray-300">
+              {sessionLabels[pendingRevoke.sessionId] || describeDevice(pendingRevoke)} · {formatDate(pendingRevoke.occurredAt)}
+            </p>
+            <p className="mt-2 text-sm text-gray-400">
+              Only this session will be signed out. Your current session and other browsers will remain signed in.
+            </p>
+            {notice && <p role="status" className="mt-3 text-sm text-amber-300">{notice}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="ghost" disabled={pending !== null} onClick={() => setPendingRevoke(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                disabled={pending !== null}
+                onClick={() => {
+                  const target = pendingRevoke;
+                  if (!target.sessionId) return;
+                  void act(
+                    `revoke:${target.id}`,
+                    () => revokeSession(target.sessionId!),
+                    () => {
+                      setRevoked((prev) => new Set(prev).add(target.sessionId!));
+                      setPendingRevoke(null);
+                    },
+                    "That session was signed out.",
+                  );
+                }}
+              >
+                Sign out this session
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
       {notice && (
         <p role="status" className="text-sm text-gray-300">
           {notice}

@@ -53,8 +53,13 @@ export default function SettingsPage() {
   const [deletionStatus, setDeletionStatus] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [securityChangeNotice, setSecurityChangeNotice] = useState<{ label: string; timestamp: string } | null>(null);
   // Password prompt for server step-up challenges (REAUTH_REQUIRED) on sensitive calls (#255)
   const reauth = useReauthPrompt();
+
+  const recordSecurityChange = (label: string) => {
+    setSecurityChangeNotice({ label, timestamp: new Date().toISOString() });
+  };
 
   // Profile edit state
   const [isEditing, setIsEditing] = useState(false);
@@ -146,6 +151,7 @@ export default function SettingsPage() {
         throw new Error(response.message || "Password change failed");
       }
       toast.success("Password changed successfully");
+      recordSecurityChange("Password changed");
       closePasswordChange();
     } catch (error) {
       setSecurityError(describeSensitiveActionError(error) || "Password change failed");
@@ -588,10 +594,18 @@ export default function SettingsPage() {
                   </h3>
 
                   <div className="space-y-4">
+                    {securityChangeNotice && (
+                      <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">
+                        Security setting changed: {securityChangeNotice.label} · <time dateTime={securityChangeNotice.timestamp}>{new Date(securityChangeNotice.timestamp).toLocaleString()}</time>
+                      </p>
+                    )}
                     <MfaSettingsSection
                       authProvider={user?.authProvider}
                       email={user?.email}
                       language={language}
+                      isEmailVerified={Boolean(user?.isEmailVerified)}
+                      linkedAuthMethods={user?.linkedAuthMethods}
+                      onSecurityChange={recordSecurityChange}
                     />
                     <SignOutOtherDevices />
                     {user?.authProvider === "google" ? (
