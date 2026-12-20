@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Send, Mic, Square, Sun, Info } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Bookmark, Send, Mic, Square, Sun, Info, NotebookPen } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAppDispatch, useAppSelector } from "@/store";
 import {
@@ -12,6 +13,10 @@ import {
   updateMessage,
   regenerateLastResponse,
   continueResponse,
+  saveChatHistory,
+  saveConversationLocally,
+  setCurrentConversation,
+  setMessages,
   setActiveResponseVersion,
 } from "@/store/slices/chatSlice";
 import { useOfflineQueue } from "@/hooks/useOfflineQueue";
@@ -45,10 +50,13 @@ import {
 } from "@/utils/responseStyle";
 import { ToolActivitySummary } from "@/components/chat/ToolActivitySummary";
 import { ActionConfirmationDialog, type PendingAgentAction } from "@/components/chat/ActionConfirmationDialog";
+import { SavedMessagesDialog } from "@/components/chat/SavedMessagesDialog";
 import { detectConsequentialActions } from "@/utils/actionConfirmation";
-import type { ChatMessage } from "@/types";
+import { readMessageBookmarks, removeMessageBookmark, toggleMessageBookmark, type MessageBookmark } from "@/utils/messageBookmarks";
+import type { ChatMessage, Conversation } from "@/types";
 
 export default function ChatEngine() {
+  const router = useRouter();
   const dispatch = useAppDispatch();
   const prefersReducedMotion = useReducedMotion();
   const { processQueue } = useOfflineQueue();
@@ -79,6 +87,9 @@ export default function ChatEngine() {
   // Conversation details: participants (#671), activity (#672), notification level (#670)
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [notificationLevel, setNotificationLevelState] = useState<ConversationNotificationLevel>("default");
+  const [bookmarks, setBookmarks] = useState<MessageBookmark[]>([]);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   // System events (renames, membership changes) go to the activity timeline, not the transcript (#672)
   const transcriptMessages = withoutConversationEvents(messages);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -116,7 +127,18 @@ export default function ChatEngine() {
     setDetailsOpen(false);
     setComparisonIds([]);
     setComparisonOpen(false);
+    setSummaryOpen(false);
   }, [conversationId]);
+
+  useEffect(() => {
+    setBookmarks(readMessageBookmarks());
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!window.location.hash.startsWith("#message-")) return;
+    const messageId = decodeURIComponent(window.location.hash.slice("#message-".length));
+    document.getElementById(`message-${messageId}`)?.scrollIntoView({ block: "center" });
+  }, [conversationId, messages]);
 
   const handleResponseStyleChange = (style: ResponseStyle) => {
     setResponseStyleState(style);
@@ -231,6 +253,62 @@ export default function ChatEngine() {
     toast.success("Copied to clipboard");
   };
 
+  const handleToggleBookmark = (message: ChatMessage) => {
+    if (!currentConversation) return;
+    const alreadySaved = bookmarks.some(
+      (item) => item.conversationId === currentConversation.id && item.message.id === message.id,
+    );
+    setBookmarks(toggleMessageBookmark({
+      conversationId: currentConversation.id,
+      conversationTitle: currentConversation.title || "Conversation",
+      message,
+    }));
+    toast.success(alreadySaved ? "Message removed from saved messages" : "Message saved");
+  };
+
+  const handleBranchFromMessage = (messageId: string) => {
+    if (!currentConversation || isBusy) return;
+    const sourceIndex = messages.findIndex((message) => message.id === messageId);
+    if (sourceIndex < 0) return;
+
+    const branchMessages = messages.slice(0, sourceIndex + 1).map((message) => ({
+      ...message,
+      metadata: message.metadata ? { ...message.metadata } : undefined,
+    }));
+    const now = new Date().toISOString();
+    const branch: Conversation = {
+      id: `conv_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+      title: `${currentConversation.title || "Conversation"} (branch)`,
+      description: `Branched from ${currentConversation.title || "conversation"}`,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+      userId: currentConversation.userId || user?.id || "anonymous",
+      messageCount: branchMessages.length,
+      branchedFrom: { conversationId: currentConversation.id, messageId },
+    };
+
+    dispatch(saveChatHistory());
+    dispatch(setMessages(branchMessages));
+    dispatch(setCurrentConversation(branch));
+    dispatch(saveConversationLocally(branch));
+    router.push(`/chat/${branch.id}`);
+    toast.success("New branch created from this message");
+  };
+
+  const handleRemoveBookmark = (bookmark: MessageBookmark) => {
+    setBookmarks(removeMessageBookmark(bookmark.conversationId, bookmark.message.id));
+  };
+
+  const handleOpenBookmark = (bookmark: MessageBookmark) => {
+    setBookmarksOpen(false);
+    router.push(`/chat/${bookmark.conversationId}#message-${encodeURIComponent(bookmark.message.id)}`);
+  };
+
+  const summarySources = transcriptMessages
+    .filter((message) => message.type !== "system")
+    .slice(-6);
+
   const handleMicClick = () => {
     if (inputValue.trim()) {
       void handleSendMessage();
@@ -261,6 +339,9 @@ export default function ChatEngine() {
           onEnter={() => void handleSendMessage()}
           disabled={isVoiceRecording}
           placeholder={isVoiceRecording ? "Listening..." : "Ask ChenPilot..."}
+          onAttachmentsConfirmed={async () => {
+            throw new Error("This chat service accepts text only. File contents are not sent.");
+          }}
         />
 
         {isVoiceRecording && (
@@ -318,6 +399,31 @@ export default function ChatEngine() {
                 <span>Details{notificationLevel === "muted" ? " · Muted" : notificationLevel === "priority" ? " · Priority" : ""}</span>
               </button>
             )}
+            {conversationId && (
+              <button
+                type="button"
+                onClick={() => setSummaryOpen(true)}
+                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+                aria-label="Conversation activity summary"
+                title="Conversation activity summary"
+              >
+                <NotebookPen aria-hidden="true" className="h-3.5 w-3.5" />
+                <span>Summary</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setBookmarks(readMessageBookmarks());
+                setBookmarksOpen(true);
+              }}
+              className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+              aria-label="Saved messages"
+              title="Saved messages"
+            >
+              <Bookmark aria-hidden="true" className="h-3.5 w-3.5" />
+              <span>Saved{bookmarks.length ? ` · ${bookmarks.length}` : ""}</span>
+            </button>
             {isVoiceSupported && !isVoiceRecording && !isVoicePreview && (
               <span className="text-xs text-gray-500" data-testid="voice-duration-hint">
                 Voice messages up to {maxDurationSeconds}s
@@ -401,9 +507,16 @@ export default function ChatEngine() {
         ) : (
           <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
             {transcriptMessages.map((message) => (
-              <div key={message.id} className={`flex ${message.type === "user" ? "justify-end" : "justify-start"}`}>
+              <div key={message.id} id={`message-${message.id}`} className={`flex ${message.type === "user" ? "justify-end" : "justify-start"}`}>
                 {message.type === "user" ? (
-                  <UserMessage message={message} onCopy={copyToClipboard} onEdit={handleEditMessage} />
+                  <UserMessage
+                    message={message}
+                    onCopy={copyToClipboard}
+                    onEdit={handleEditMessage}
+                    isBookmarked={bookmarks.some((item) => item.conversationId === conversationId && item.message.id === message.id)}
+                    onToggleBookmark={handleToggleBookmark}
+                    onBranch={handleBranchFromMessage}
+                  />
                 ) : (
                   <div className="max-w-2xl w-full">
                     <AgentMessage
@@ -417,6 +530,9 @@ export default function ChatEngine() {
                       isContinuing={continuingMessageId === message.id}
                       isBusy={isBusy}
                       onSelectVersion={handleSelectVersion}
+                      isBookmarked={bookmarks.some((item) => item.conversationId === conversationId && item.message.id === message.id)}
+                      onToggleBookmark={handleToggleBookmark}
+                      onBranch={handleBranchFromMessage}
                     />
                   </div>
                 )}
@@ -489,6 +605,49 @@ export default function ChatEngine() {
           setComparisonIds([]);
         }}
       />
+
+      {bookmarksOpen && (
+        <SavedMessagesDialog
+          bookmarks={bookmarks}
+          onClose={() => setBookmarksOpen(false)}
+          onOpen={handleOpenBookmark}
+          onRemove={handleRemoveBookmark}
+        />
+      )}
+
+      {summaryOpen && currentConversation && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSummaryOpen(false);
+          }}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="activity-summary-title" className="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-gray-700 bg-gray-950 p-5 text-white shadow-2xl">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 id="activity-summary-title" className="text-lg font-semibold">Activity summary</h2>
+              <button type="button" onClick={() => setSummaryOpen(false)} className="rounded px-2 py-1 text-sm text-gray-400 hover:text-white">Close</button>
+            </div>
+            <p className="mb-4 text-xs text-gray-400">Transcript excerpts from {currentConversation.title || "this conversation"}. No messages are sent to an AI service.</p>
+            {summarySources.length === 0 ? (
+              <p className="py-6 text-center text-sm text-gray-400">No messages to summarize.</p>
+            ) : (
+              <ol className="space-y-3">
+                {summarySources.map((message) => {
+                  const content = typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+                  const excerpt = content.replace(/\s+/g, " ").trim();
+                  return (
+                    <li key={message.id} className="border-l-2 border-cyan-500/60 pl-3">
+                      <p className="mb-1 text-xs text-cyan-200">Source {message.id} · {message.type} · {new Date(message.timestamp).toLocaleString()}</p>
+                      <p className="whitespace-pre-wrap break-words text-sm text-gray-100">{excerpt.length > 240 ? `${excerpt.slice(0, 237)}...` : excerpt}</p>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </section>
+        </div>
+      )}
 
       {transcriptMessages.length > 0 && (
         <div className="relative z-10 border-t border-gray-800/50 bg-[#0F0F23]/80 backdrop-blur-xl">

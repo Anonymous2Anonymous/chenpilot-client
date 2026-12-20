@@ -5,12 +5,14 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   AlertCircle,
+  Bookmark,
   Check,
   Check as CheckIcon,
   Clock,
   CloudOff,
   Copy,
   Edit2,
+  GitBranch,
   MessageSquare,
   RefreshCw,
   X,
@@ -28,6 +30,9 @@ interface UserMessageProps {
   onReply?: (messageId: string) => void;
   /** Resend a message that failed to reach the service (#266). */
   onRetry?: (message: ChatMessage) => void;
+  isBookmarked?: boolean;
+  onToggleBookmark?: (message: ChatMessage) => void;
+  onBranch?: (messageId: string) => void;
 }
 
 const markdownComponents: Components = {
@@ -63,6 +68,9 @@ export default function UserMessage({
   onEdit,
   onReply,
   onRetry,
+  isBookmarked = false,
+  onToggleBookmark,
+  onBranch,
 }: UserMessageProps) {
   const { pendingMessages } = useAppSelector((state) => state.chat);
   const delivery = getDeliveryState(message);
@@ -205,7 +213,7 @@ export default function UserMessage({
         )}
 
         {!isEditing && (
-          <div className="absolute right-2 top-2 flex items-center space-x-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="absolute right-2 top-2 flex items-center space-x-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
             <button
               type="button"
               onClick={() => void handleCopy()}
@@ -231,6 +239,29 @@ export default function UserMessage({
                 aria-label="Edit message"
               >
                 <Edit2 aria-hidden="true" className="h-4 w-4" />
+              </button>
+            )}
+            {onToggleBookmark && (
+              <button
+                type="button"
+                onClick={() => onToggleBookmark(message)}
+                className={`p-1 transition-colors ${isBookmarked ? "text-amber-300" : "text-gray-300 hover:text-white"}`}
+                title={isBookmarked ? "Remove saved message" : "Save message"}
+                aria-label={isBookmarked ? "Remove saved message" : "Save message"}
+                aria-pressed={isBookmarked}
+              >
+                <Bookmark aria-hidden="true" className={`h-4 w-4 ${isBookmarked ? "fill-current" : ""}`} />
+              </button>
+            )}
+            {onBranch && (
+              <button
+                type="button"
+                onClick={() => onBranch(message.id)}
+                className="p-1 text-gray-300 transition-colors hover:text-white"
+                title="Branch from this message"
+                aria-label="Branch from this message"
+              >
+                <GitBranch aria-hidden="true" className="h-4 w-4" />
               </button>
             )}
             {onReply && (

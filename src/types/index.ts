@@ -524,6 +524,8 @@ export interface Conversation {
   participants?: ConversationParticipant[];
   /** System events such as renames and membership changes (#672). */
   activity?: ConversationActivityEvent[];
+  /** Source point for a locally created branch (#664). */
+  branchedFrom?: { conversationId: string; messageId: string };
 }
 
 /** Role of a conversation participant (#671). Unknown backend roles fall back to `member`. */
