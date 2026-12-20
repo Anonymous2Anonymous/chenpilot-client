@@ -124,6 +124,13 @@ export function SocketProvider({
     if (autoConnect) {
       const socketInstance = manager.connect();
       setSocket(socketInstance);
+      setIsConnected(socketInstance.connected);
+
+      manager.on('connect', () => setIsConnected(true));
+      manager.on('disconnect', () => setIsConnected(false));
+    }
+
+    return () => {
     }
 
     return () => {
@@ -177,6 +184,8 @@ export function SocketProvider({
     }
   }, [socketManager]);
 
+      socketManager.on('connect', () => setIsConnected(true));
+      socketManager.on('disconnect', () => setIsConnected(false));
   const retry = useCallback(() => {
     if (!socketManager) {
       return;
