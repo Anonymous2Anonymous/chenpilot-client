@@ -55,6 +55,7 @@ describe('#343 — ContactsPage Component Tests', () => {
       name: 'Alice Stark',
       address: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
       tokenType: 'XLM' as const,
+      labels: ['friends', 'vip'],
       createdAt: '2025-01-01T00:00:00.000Z',
       updatedAt: '2025-01-01T00:00:00.000Z',
     },
@@ -138,6 +139,12 @@ describe('#343 — ContactsPage Component Tests', () => {
       'title',
       sampleContacts[0].address,
     );
+  });
+
+  it('renders contact labels/tags when present', () => {
+    render(<ContactsPage />);
+    expect(screen.getByText('friends')).toBeInTheDocument();
+    expect(screen.getByText('vip')).toBeInTheDocument();
   });
 
   it('names each icon-only contact action and hides its decorative icon', () => {
