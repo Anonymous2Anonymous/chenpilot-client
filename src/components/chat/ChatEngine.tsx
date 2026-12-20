@@ -47,6 +47,7 @@ import { ToolActivitySummary } from "@/components/chat/ToolActivitySummary";
 import { ActionConfirmationDialog, type PendingAgentAction } from "@/components/chat/ActionConfirmationDialog";
 import { detectConsequentialActions } from "@/utils/actionConfirmation";
 import type { ChatMessage } from "@/types";
+import { isMessageWithinEditWindow } from "@/utils/messageEditing";
 
 export default function ChatEngine() {
   const dispatch = useAppDispatch();
@@ -222,8 +223,16 @@ export default function ChatEngine() {
   };
 
   const handleEditMessage = (messageId: string, newContent: string) => {
-    dispatch(updateMessage({ id: messageId, updates: { content: newContent } }));
-    toast.success("Message updated");
+    const message = messages.find((item) => item.id === messageId);
+    if (!message || message.type !== "user" || !isMessageWithinEditWindow(message)) {
+      toast.error("Messages can only be edited within 15 minutes of sending.");
+      return;
+    }
+    dispatch(updateMessage({
+      id: messageId,
+      updates: { content: newContent, editedAt: new Date().toISOString() },
+    }));
+    toast.success("Message updated locally");
   };
 
   const copyToClipboard = (text: string) => {

@@ -423,6 +423,8 @@ export interface ChatMessage {
   messageType?: MessageType;
   content: string;
   timestamp: string;
+  /** Timestamp of the latest local edit; `timestamp` remains the original sent time. */
+  editedAt?: string;
   serverTimestamp?: number | string;
   parentId?: string;
   threadId?: string;

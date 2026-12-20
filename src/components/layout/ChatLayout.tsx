@@ -41,6 +41,8 @@ export function ChatLayout({ children }: ChatLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [accountSwitchConfirmationOpen, setAccountSwitchConfirmationOpen] = useState(false);
+  const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   // Conversation awaiting delete confirmation (#269)
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   // Conversations that can still be restored (#673)
@@ -215,10 +217,16 @@ const handlePurgeChat = (conversationId: string) => {
     setProfileMenuOpen(false);
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
+    setAccountSwitchConfirmationOpen(true);
+  };
+
+  const confirmAccountSwitch = async () => {
+    if (isSwitchingAccount) return;
+    setIsSwitchingAccount(true);
     try {
       await dispatch(logout()).unwrap();
-      toast.success("Successfully logged out!");
+      toast.success("Signed out. You can now sign in to another account.");
       router.push("/auth/login");
     } catch (error: unknown) {
       const errorMessage =
@@ -226,6 +234,9 @@ const handlePurgeChat = (conversationId: string) => {
           ? error.message
           : String(error || "Logout failed");
       toast.error(errorMessage);
+    } finally {
+      setIsSwitchingAccount(false);
+      setAccountSwitchConfirmationOpen(false);
     }
   };
 
@@ -600,6 +611,51 @@ const handlePurgeChat = (conversationId: string) => {
         onConfirm={confirmDeleteChat}
         onCancel={() => setPendingDelete(null)}
       />
+      {accountSwitchConfirmationOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isSwitchingAccount) {
+              setAccountSwitchConfirmationOpen(false);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="account-switch-title"
+            className="w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 p-6 text-white shadow-xl"
+          >
+            <h2 id="account-switch-title" className="mb-3 text-lg font-semibold">
+              Switch signed-in account?
+            </h2>
+            <p className="text-sm text-gray-300">Active profile: {user?.name || "Unknown"} ({user?.email || "unknown account"})</p>
+            <p className="mt-1 break-all font-mono text-xs text-gray-400">
+              Wallet: {user?.publicKey ? `${user.publicKey.slice(0, 8)}...${user.publicKey.slice(-5)}` : "Unavailable"}
+            </p>
+            <p className="mt-3 text-sm text-gray-400">
+              Switching signs out this profile and clears its saved app data on this device. It does not transfer funds or change the wallet on-chain.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                disabled={isSwitchingAccount}
+                onClick={() => setAccountSwitchConfirmationOpen(false)}
+              >
+                Stay signed in
+              </Button>
+              <Button
+                variant="primary"
+                disabled={isSwitchingAccount}
+                onClick={() => void confirmAccountSwitch()}
+              >
+                {isSwitchingAccount ? "Signing out..." : "Sign out and switch"}
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

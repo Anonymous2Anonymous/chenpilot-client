@@ -33,6 +33,7 @@ export function DangerZone({
   const [exportPhase, setExportPhase] = useState<ExportPhase>("idle");
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportReviewOpen, setExportReviewOpen] = useState(false);
   const exportAbortRef = useRef<AbortController | null>(null);
 
   const canDelete =
@@ -120,7 +121,7 @@ export function DangerZone({
             variant="ghost"
             className="justify-start"
             disabled={disabled || isExporting}
-            onClick={() => void handleExport()}
+            onClick={() => setExportReviewOpen(true)}
           >
             {exportPhase === "error" ? "Retry data export" : "Export account data"}
           </Button>
@@ -180,6 +181,51 @@ export function DangerZone({
           </p>
         )}
       </div>
+
+      {exportReviewOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setExportReviewOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="export-review-title"
+            className="w-full max-w-lg rounded-lg border border-gray-700 bg-gray-900 p-6 shadow-xl"
+          >
+            <h2 id="export-review-title" className="mb-3 text-lg font-semibold text-white">
+              Review account data export
+            </h2>
+            <p className="mb-3 text-sm text-gray-300">
+              The archive may contain account/profile details, wallet and transaction activity,
+              contacts and trustlines, conversations, drafts, and account preferences.
+            </p>
+            <p className="mb-3 text-sm text-gray-400">
+              The authenticated request goes to the ChenPilot data-export service. The returned
+              file is downloaded by your browser to this device; the client cannot inspect the
+              archive contents before download, so the exact records depend on the service response.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setExportReviewOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={disabled || isExporting}
+                onClick={() => {
+                  setExportReviewOpen(false);
+                  void handleExport();
+                }}
+              >
+                Continue to export
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
